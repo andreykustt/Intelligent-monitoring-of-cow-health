@@ -39,6 +39,8 @@ def ready():
 def predict(req: PredictionRequest):
     if req.features is None or req.feature_schema_version != artifact["schema"]:
         return {"status": "insufficient_data", "anomaly_score": None, "model_version": artifact["version"]}
-    score = float(-artifact["model"].decision_function([req.features])[0])
+    # Keep the API score centered on zero for each model's own decision threshold.
+    raw_score = float(-artifact["model"].decision_function([req.features])[0])
+    score = raw_score - artifact.get("threshold", 0.0)
     return {"status": "anomaly" if score > 0 else "no_anomaly",
             "anomaly_score": score, "model_version": artifact["version"]}
