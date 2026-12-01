@@ -1,5 +1,13 @@
 # Progress log
 
+## 2026-12-01 — P1-04, обучение и сравнение на временных рядах
+
+- Добавлены учебный генератор временных рядов и сравнение текущего Isolation Forest, Isolation Forest на рядах и LOF. Пороги и выбор кандидата основаны на валидации. Результаты независимого теста и команда воспроизведения приведены в [описании ML](ml.md#p1-04-учебное-сравнение-на-временных-рядах).
+- Запрос агрегации Go-анализатора вынесен в `features.sql`. Проверка `python3 scripts/check_ml_features.py` подтвердила совпадение девяти признаков Python и PostgreSQL при покрытии 48 минут, `insufficient_data` при 47 минутах и исключение точек вне окна.
+- Сравнение повторилось с теми же порогами, результатами и выбором кандидата. Различалось измеренное время расчёта. Прошли `go test ./...`, `go vet ./...`, пять ML-тестов, Ruff и `docker compose config -q`.
+- Контрольный replay до и после пересборки подтвердил через API все три состояния. Предупреждение связано с результатом `anomaly` для `COW-001`.
+- LOF выбран кандидатом для дополнительной проверки. Рабочий `/predict` использует `synthetic-iforest-v1`. Контракт API, схема признаков и схема БД сохранены.
+
 ## 2026-11-18 — First executable educational MVP
 
 Implemented from a documentation-only repository. Implementation and documentation are grouped into local commits; no push was performed. See the commit-grouping entry below.
