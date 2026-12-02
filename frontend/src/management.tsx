@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { SimulationLog, type LiveReading } from "./simulation-log";
 import { Link } from "react-router-dom";
 import {
   api,
@@ -222,7 +223,11 @@ const defaultConfig: SimConfig = {
   scenario: "normal",
   seed: 42,
 };
-export function SimulationsPage({ farm }: { farm: string }) {
+export function SimulationsPage({ farm, readings, connected }: {
+  farm: string;
+  readings: RefObject<{ farm: string; rows: LiveReading[] }>;
+  connected: boolean;
+}) {
   const [page, setPage] = useState(1);
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
@@ -425,7 +430,14 @@ export function SimulationsPage({ farm }: { farm: string }) {
                       type="number"
                       name="seed"
                       defaultValue={edit?.config.seed ?? 42}
+                      readOnly={!!edit}
+                      aria-describedby="simulation-seed-help"
                     />
+                    <small id="simulation-seed-help">
+                      Задаёт последовательность случайных значений при создании запуска.
+                      При одинаковых настройках используйте то же число для повторения последовательности или другое целое число для её смены.
+                      По умолчанию 42. У действующего запуска число фиксировано. При повторе истории оно не используется.
+                    </small>
                   </label>
                   <label>
                     Общий интервал, мс
@@ -606,6 +618,7 @@ export function SimulationsPage({ farm }: { farm: string }) {
         ) : null}
         <Pager page={page} total={q.data?.total || 0} onChange={setPage} />
       </section>
+      <SimulationLog farm={farm} readings={readings} connected={connected} />
     </>
   );
 }

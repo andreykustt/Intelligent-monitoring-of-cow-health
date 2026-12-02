@@ -366,21 +366,23 @@ export function History({ cow, farm }: { cow?: string; farm?: string }) {
     queryKey: ["history", cow, farm, metric, hours, anchor],
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[3] === metric ? previous : undefined,
-    queryFn: ({ signal }) =>
-      api<Point[]>(
+    queryFn: ({ signal }) => {
+      const now = Date.now();
+      return api<Point[]>(
         "/telemetry/history?" +
           new URLSearchParams({
             cow_id: cow || "",
             farm_id: farm || "",
             metric_type: metric,
-            from: new Date(Date.now() - hours * 3600000).toISOString(),
-            to: new Date().toISOString(),
+            from: new Date(now - hours * 3600000).toISOString(),
+            to: new Date(now).toISOString(),
           }),
         "GET",
         undefined,
         undefined,
         signal,
-      ),
+      );
+    },
   });
   const metricLabel =
     metric === "milk_yield_l" ? "Надой" : metricNames[metric] || metric;
@@ -410,9 +412,11 @@ export function History({ cow, farm }: { cow?: string; farm?: string }) {
           value={hours}
           onChange={(e) => setHours(Number(e.target.value))}
         >
+          <option value={0.25}>Последние 15 минут</option>
           <option value={1}>Последний час</option>
           <option value={24}>Сутки</option>
           <option value={168}>Неделя</option>
+          <option value={720}>Месяц (30 дней)</option>
         </select>
       </div>
       <ErrorBox error={q.error} retry={() => void q.refetch()} />

@@ -8,6 +8,7 @@ import {
   useLocation,
 } from "react-router-dom";
 import { api, ApiError, setCSRF, farmName, type Identity } from "./api";
+import { type LiveReading } from "./simulation-log";
 import { ErrorBox, Icon, ValidatedForm } from "./components";
 import { Monitor, CowDetail, OverviewPage } from "./monitor";
 import { ManualPage } from "./manual";
@@ -156,6 +157,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
 }
 function Shell({ user, onLogout }: { user: Identity; onLogout: () => void }) {
   const [farm, setFarm] = useState(user.farms[0] || "");
+  const readings = useRef<{ farm: string; rows: LiveReading[] }>({ farm: "", rows: [] });
   const [connected, setConnected] = useState(false);
   const [menu, setMenu] = useState(false);
   const client = useQueryClient();
@@ -165,6 +167,7 @@ function Shell({ user, onLogout }: { user: Identity; onLogout: () => void }) {
   const [loggingOut, setLoggingOut] = useState(false);
   const location = useLocation();
   useEffect(() => {
+    readings.current = { farm, rows: [] };
     let disposed = false;
     let socket: WebSocket | undefined;
     let timer: ReturnType<typeof setTimeout>;
@@ -203,10 +206,17 @@ function Shell({ user, onLogout }: { user: Identity; onLogout: () => void }) {
         all.forEach((key) => dirty.add(key));
       };
       socket.onmessage = (message) => {
+        if (disposed) return;
         try {
+          const batch: LiveReading[] = [];
           const parsed = JSON.parse(message.data);
           for (const event of Array.isArray(parsed) ? parsed : [parsed]) {
             const type = String(event.type);
+            const row = event.data?.measurement;
+            if (user.role === "admin" && type === "telemetry.update.v1" &&
+                event.data?.farm_id === farm && typeof row?.event_id === "string") {
+              batch.push(row);
+            }
             const keys = type.startsWith("telemetry.")
               ? ["cows", "cow", "overview", "history"]
               : type.startsWith("simulation.")
@@ -215,6 +225,14 @@ function Shell({ user, onLogout }: { user: Identity; onLogout: () => void }) {
                   ? ["records", "history", "overview"]
                   : ["cows", "cow", "overview", "records", "alerts", "alert"];
             keys.forEach((key) => dirty.add(key));
+          }
+          if (batch.length) {
+            const unique = new Map<string, LiveReading>();
+            for (const row of [...batch.reverse(), ...readings.current.rows]) {
+              if (!unique.has(row.event_id)) unique.set(row.event_id, row);
+              if (unique.size === 100) break;
+            }
+            readings.current = { farm, rows: [...unique.values()] };
           }
         } catch {
           all.forEach((key) => dirty.add(key));
@@ -237,7 +255,7 @@ function Shell({ user, onLogout }: { user: Identity; onLogout: () => void }) {
       clearInterval(interval);
       socket?.close();
     };
-  }, [farm, client]);
+  }, [farm, client, user.role]);
   useEffect(() => {
     const fromKeyboardNavigation =
       document.activeElement?.matches(":focus-visible") &&
@@ -452,7 +470,7 @@ function Shell({ user, onLogout }: { user: Identity; onLogout: () => void }) {
               <>
                 <Route
                   path="/simulations"
-                  element={<SimulationsPage farm={farm} key={farm} />}
+                  element={<SimulationsPage farm={farm} key={farm} readings={readings} connected={connected} />}
                 />
                 <Route
                   path="/animals"
