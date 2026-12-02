@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
-import { api, type RecordEntry } from "./api";
-import { ErrorBox } from "./components";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, type RecordEntry, type Page, type Cow } from "./api";
+import { ErrorBox, ValidatedForm, useDebounced } from "./components";
 export const kinds: Record<string, string> = {
   milkings: "Доение",
   inspections: "Визуальный осмотр",
@@ -82,7 +82,15 @@ const fields: Record<string, Field[]> = {
     { key: "notes", label: "Заметки" },
   ],
 };
-export function ManualPage() {
+export const labTests: Record<string, { name: string; unit: string }> = {
+  bhb: { name: "Бета-гидроксибутират (BHB)", unit: "ммоль/л" },
+  calcium: { name: "Кальций", unit: "ммоль/л" },
+  scc: { name: "Соматические клетки", unit: "клеток/мл" },
+  fat: { name: "Массовая доля жира", unit: "%" },
+  protein: { name: "Массовая доля белка", unit: "%" },
+  lactose: { name: "Лактоза", unit: "%" },
+};
+export function ManualPage({ farm }: { farm: string }) {
   const [params] = useSearchParams();
   return (
     <>
@@ -94,20 +102,38 @@ export function ManualPage() {
         </div>
       </div>
       <section className="panel form-panel">
-        <ManualForm cow={params.get("cow_id") || undefined} />
+        <ManualForm cow={params.get("cow_id") || undefined} farm={farm} />
       </section>
     </>
   );
 }
 export function ManualForm({
   cow,
+  farm,
   record,
   onSaved,
 }: {
   cow?: string;
+  farm?: string;
   record?: RecordEntry;
   onSaved?: () => void;
 }) {
+  const [labTest, setLabTest] = useState(String(record?.payload.test || "bhb"));
+  const [cowSearch, setCowSearch] = useState(cow || "");
+  const debouncedCow = useDebounced(cowSearch);
+  const candidates = useQuery({
+    queryKey: ["cow-options", farm, debouncedCow],
+    enabled: !cow,
+    queryFn: ({ signal }) =>
+      api<Page<Cow>>(
+        "/cows?" +
+          new URLSearchParams({ farm_id: farm || "", q: debouncedCow }),
+        "GET",
+        undefined,
+        undefined,
+        signal,
+      ),
+  });
   const [kind, setKind] = useState(record?.kind || "milkings");
   const [error, setError] = useState<unknown>();
   const [success, setSuccess] = useState(false);
@@ -128,8 +154,65 @@ export function ManualForm({
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
     .toISOString()
     .slice(0, 16);
+  function renderField(field: Field) {
+    const unit =
+      kind === "laboratory-results" && field.key === "value"
+        ? labTests[labTest].unit
+        : field.unit;
+    return (
+      <label
+        key={field.key}
+        className={field.key === "notes" ? "full-width" : undefined}
+      >
+        <span className="field-title">
+          {field.label}
+          {unit && <small> · {unit}</small>}
+          {field.optional && <small> · необязательно</small>}
+        </span>
+        {field.options ? (
+          <select
+            aria-label={field.label}
+            name={field.key}
+            defaultValue={String(
+              record?.payload[field.key] || field.options[0],
+            )}
+            onChange={
+              field.key === "test"
+                ? (e) => setLabTest(e.target.value)
+                : undefined
+            }
+          >
+            {field.options.map((option) => (
+              <option key={option} value={option}>
+                {field.key === "test" ? labTests[option].name : option}
+              </option>
+            ))}
+          </select>
+        ) : field.key === "notes" ? (
+          <textarea
+            aria-label={field.label}
+            name={field.key}
+            defaultValue={String(record?.payload[field.key] || "")}
+            required={!field.optional}
+            maxLength={4000}
+          />
+        ) : (
+          <input
+            aria-label={field.label}
+            name={field.key}
+            type={field.unit ? "number" : "text"}
+            min={field.key === "bcs" ? 1 : 0}
+            max={field.key === "bcs" ? 5 : undefined}
+            step={field.key === "bcs" ? 0.25 : "any"}
+            defaultValue={String(record?.payload[field.key] ?? "")}
+            required={!field.optional}
+          />
+        )}
+      </label>
+    );
+  }
   return (
-    <form
+    <ValidatedForm
       className="manual-form"
       onChange={() => {
         setDirty(true);
@@ -174,7 +257,12 @@ export function ManualForm({
           setDirty(false);
           setSuccess(true);
           key.current = crypto.randomUUID();
-          await client.invalidateQueries();
+          await client.invalidateQueries({
+            predicate: (query) =>
+              ["records", "cow", "history", "overview"].includes(
+                String(query.queryKey[0]),
+              ),
+          });
           onSaved?.();
         } catch (err) {
           setError(err);
@@ -202,63 +290,71 @@ export function ManualForm({
           Животное
           <input
             name="cow_id"
-            defaultValue={cow}
+            list="manual-cow-options"
+            value={cowSearch}
+            onChange={(e) => setCowSearch(e.target.value)}
             readOnly={!!cow}
             required
-            placeholder="COW-001"
+            placeholder="Начните вводить номер"
           />
         </label>
+        {!cow && (
+          <datalist id="manual-cow-options">
+            {candidates.data?.items.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </datalist>
+        )}
         <label>
           Время измерения
           <input
             type="datetime-local"
             name="observed_at"
             defaultValue={local}
+            max={new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
+              .toISOString()
+              .slice(0, 16)}
             required
           />
         </label>
       </div>
-      <h3>{kinds[kind]}</h3>
-      <div className="form-grid" key={kind}>
-        {fields[kind].map((field) => (
-          <label key={field.key}>
-            {field.label}
-            {field.unit && <small>{field.unit}</small>}
-            {field.options ? (
-              <select
-                name={field.key}
-                defaultValue={String(
-                  record?.payload[field.key] || field.options[0],
-                )}
-              >
-                {field.options.map((o) => (
-                  <option key={o}>{o}</option>
-                ))}
-              </select>
-            ) : (
-              <input
-                name={field.key}
-                type={field.unit ? "number" : "text"}
-                min={field.key === "bcs" ? 1 : 0}
-                max={field.key === "bcs" ? 5 : undefined}
-                step={field.key === "bcs" ? 0.25 : "any"}
-                defaultValue={String(record?.payload[field.key] ?? "")}
-                required={!field.optional}
-              />
-            )}
-          </label>
-        ))}
-      </div>
+      <fieldset key={kind}>
+        <legend>{kinds[kind]}</legend>
+        <div className="form-grid two-columns">
+          {fields[kind]
+            .filter((field) => !field.key.startsWith("conductivity_"))
+            .map((field) => renderField(field))}
+        </div>
+        {kind === "milkings" && (
+          <fieldset className="conductivity-group">
+            <legend>Проводимость по четвертям вымени</legend>
+            <p>мСм/см · передние четверти сверху, задние снизу</p>
+            <div className="form-grid two-columns">
+              {fields[kind]
+                .filter((field) => field.key.startsWith("conductivity_"))
+                .map((field) => renderField(field))}
+            </div>
+          </fieldset>
+        )}
+      </fieldset>
       {record && (
         <label>
           Причина исправления
-          <input name="reason" required />
+          <textarea name="reason" required maxLength={4000} />
         </label>
       )}
       <p className="note">
         Автор определяется вашей учётной записью. Исправления сохраняются в
         истории.
       </p>
+      {!cow && (
+        <ErrorBox
+          error={candidates.error}
+          retry={() => void candidates.refetch()}
+        />
+      )}
       <ErrorBox error={error} />
       {success && (
         <div className="success" role="status">
@@ -272,7 +368,7 @@ export function ManualForm({
             ? "Сохранить исправление"
             : "Сохранить запись"}
       </button>
-    </form>
+    </ValidatedForm>
   );
 }
 

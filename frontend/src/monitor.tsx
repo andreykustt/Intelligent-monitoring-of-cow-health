@@ -1,6 +1,11 @@
-import { useMemo, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Link,
+  useLocation,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   useReactTable,
   getCoreRowModel,
@@ -18,9 +23,21 @@ import {
   type TimelineEntry,
   metricNames,
   time,
+  number,
+  farmName,
 } from "./api";
-import { Badge, Chart, Empty, ErrorBox, Pager } from "./components";
-import { ManualForm, kinds, fieldLabels } from "./manual";
+import {
+  Badge,
+  Chart,
+  Empty,
+  ErrorBox,
+  Pager,
+  Loading,
+  Updated,
+  Icon,
+  useDebounced,
+} from "./components";
+import { ManualForm, kinds, fieldLabels, labTests } from "./manual";
 export function OverviewPage({ farm }: { farm: string }) {
   const q = useQuery({
     queryKey: ["overview", farm],
@@ -38,7 +55,9 @@ export function OverviewPage({ farm }: { farm: string }) {
           Открыть монитор
         </Link>
       </div>
-      <ErrorBox error={q.error} />
+      <ErrorBox error={q.error} retry={() => void q.refetch()} />
+      {q.isPending && <Loading />}
+      <Updated at={q.dataUpdatedAt} fetching={q.isFetching} />
       <div className="stats">
         {[
           ["Животных в стаде", q.data?.total, "Всего зарегистрировано"],
@@ -50,11 +69,21 @@ export function OverviewPage({ farm }: { farm: string }) {
           ],
           ["Открытых уведомлений", q.data?.alerts, "Ожидают внимания"],
         ].map(([label, value, desc]) => (
-          <article className="stat" key={label}>
+          <Link
+            className="stat"
+            key={label}
+            to={
+              label === "Открытых уведомлений"
+                ? "/alerts"
+                : label === "Обнаружены аномалии"
+                  ? "/monitor?status=anomaly"
+                  : "/monitor"
+            }
+          >
             <span>{label}</span>
             <strong>{value ?? "—"}</strong>
             <small>{desc}</small>
-          </article>
+          </Link>
         ))}
       </div>
       <div className="split">
@@ -81,7 +110,9 @@ export function OverviewPage({ farm }: { farm: string }) {
         </section>
       </div>
       <section className="banner">
-        <span className="banner-icon">◌</span>
+        <span className="banner-icon">
+          <Icon name="records" size={32} />
+        </span>
         <div>
           <h3>Наблюдайте изменения, сохраняйте контекст</h3>
           <p>
@@ -98,38 +129,73 @@ export function OverviewPage({ farm }: { farm: string }) {
 }
 export function Monitor({ farm }: { farm: string }) {
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
   const page = Math.max(1, Number(params.get("page") || 1));
   const sort = params.get("sort") || "id";
   const search = params.get("q") || "";
   const status = params.get("status") || "";
+  const debouncedSearch = useDebounced(search);
   const query = useQuery({
-    queryKey: ["cows", farm, params.toString()],
-    queryFn: () =>
+    queryKey: ["cows", farm, page, sort, debouncedSearch, status],
+    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) =>
       api<Page<Cow>>(
         "/cows?" +
           new URLSearchParams({
             farm_id: farm,
             page: String(page),
             sort,
-            q: search,
+            q: debouncedSearch,
             status,
           }),
+        "GET",
+        undefined,
+        undefined,
+        signal,
       ),
   });
+  const restoredScroll = useRef(false);
+  useEffect(() => {
+    if (location.state?.restore && query.data && !restoredScroll.current) {
+      restoredScroll.current = true;
+      requestAnimationFrame(() =>
+        window.scrollTo(
+          0,
+          Number(
+            sessionStorage.getItem("monitor-scroll:" + location.search) || 0,
+          ),
+        ),
+      );
+    }
+  }, [location.state, location.search, query.data]);
   const update = (k: string, v: string) =>
-    setParams((p) => {
-      p.set(k, v);
-      if (k !== "page") p.set("page", "1");
-      return p;
-    });
+    setParams(
+      (p) => {
+        p.set(k, v);
+        if (k !== "page") p.set("page", "1");
+        return p;
+      },
+      { replace: true },
+    );
   const columns = useMemo<ColumnDef<Cow>[]>(
     () => [
       {
         accessorKey: "id",
         header: "Животное",
         cell: (c) => (
-          <Link className="cow-link" to={"/cows/" + c.row.original.id}>
-            <span className="cow-avatar">◇</span>
+          <Link
+            className="cow-link"
+            to={"/cows/" + encodeURIComponent(c.row.original.id)}
+            state={{
+              from: location.pathname + location.search,
+            }}
+            onClick={() =>
+              sessionStorage.setItem(
+                "monitor-scroll:" + location.search,
+                String(window.scrollY),
+              )
+            }
+          >
             <span>
               {c.row.original.id}
               <small>{c.row.original.name}</small>
@@ -140,7 +206,17 @@ export function Monitor({ farm }: { farm: string }) {
       {
         accessorKey: "status",
         header: "Анализ",
-        cell: (c) => <Badge status={c.row.original.status} />,
+        cell: (c) => (
+          <>
+            <Badge status={c.row.original.status} />
+            <small className="analysis-time">
+              {c.row.original.analysis_delayed
+                ? "Анализ задерживается · "
+                : "Окно анализа · "}
+              {time(c.row.original.analysis_at)}
+            </small>
+          </>
+        ),
       },
       ...["body_temperature_c", "heart_rate_bpm", "activity_index"].map(
         (metric) => ({
@@ -150,7 +226,7 @@ export function Monitor({ farm }: { farm: string }) {
             const m = row.original.latest[metric];
             return m ? (
               <span className={m.stale ? "stale" : ""}>
-                {m.value.toFixed(metric === "activity_index" ? 2 : 1)}{" "}
+                {number(m.value, metric === "activity_index" ? 2 : 1)}{" "}
                 <small>{m.unit}</small>
                 {m.stale && <small className="block">Устарело</small>}
               </span>
@@ -161,7 +237,7 @@ export function Monitor({ farm }: { farm: string }) {
         }),
       ),
     ],
-    [],
+    [location.pathname, location.search],
   );
   const table = useReactTable({
     data: query.data?.items || [],
@@ -209,19 +285,39 @@ export function Monitor({ farm }: { farm: string }) {
             <option value="status">По результату анализа</option>
           </select>
         </div>
-        <ErrorBox error={query.error} />
+        <ErrorBox error={query.error} retry={() => void query.refetch()} />
+        <Updated at={query.dataUpdatedAt} fetching={query.isFetching} />
+        {(query.isPlaceholderData || search !== debouncedSearch) && (
+          <p className="note" role="status">
+            Обновляем выборку. Пока показаны предыдущие результаты.
+          </p>
+        )}
         {query.isPending ? (
           <p className="loading">Загрузка животных…</p>
-        ) : !query.data?.items.length ? (
-          <Empty>Животные не найдены</Empty>
+        ) : query.isError && !query.data ? null : !query.data?.items.length ? (
+          <Empty description="Измените поиск или результат анализа в фильтрах выше.">
+            Животные не найдены
+          </Empty>
         ) : (
-          <div className="table-scroll">
+          <div
+            className="table-scroll"
+            tabIndex={0}
+            role="region"
+            aria-label="Показатели животных; доступна горизонтальная прокрутка"
+          >
             <table>
+              <caption className="sr-only">
+                Последние показания животных
+              </caption>
               <thead>
                 {table.getHeaderGroups().map((g) => (
                   <tr key={g.id}>
                     {g.headers.map((h) => (
-                      <th key={h.id}>
+                      <th
+                        scope="col"
+                        className={h.index >= 2 ? "numeric" : undefined}
+                        key={h.id}
+                      >
                         {flexRender(h.column.columnDef.header, h.getContext())}
                       </th>
                     ))}
@@ -232,7 +328,14 @@ export function Monitor({ farm }: { farm: string }) {
                 {table.getRowModel().rows.map((row) => (
                   <tr key={row.id}>
                     {row.getVisibleCells().map((c) => (
-                      <td key={c.id}>
+                      <td
+                        className={
+                          !["id", "status"].includes(c.column.id)
+                            ? "numeric"
+                            : undefined
+                        }
+                        key={c.id}
+                      >
                         {flexRender(c.column.columnDef.cell, c.getContext())}
                       </td>
                     ))}
@@ -259,9 +362,11 @@ export function History({ cow, farm }: { cow?: string; farm?: string }) {
     queryKey: ["metrics"],
     queryFn: () => api<Metric[]>("/metrics"),
   });
-  const q = useQuery({
+  const q = useQuery<Point[]>({
     queryKey: ["history", cow, farm, metric, hours, anchor],
-    queryFn: () =>
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[3] === metric ? previous : undefined,
+    queryFn: ({ signal }) =>
       api<Point[]>(
         "/telemetry/history?" +
           new URLSearchParams({
@@ -271,10 +376,21 @@ export function History({ cow, farm }: { cow?: string; farm?: string }) {
             from: new Date(Date.now() - hours * 3600000).toISOString(),
             to: new Date().toISOString(),
           }),
+        "GET",
+        undefined,
+        undefined,
+        signal,
       ),
   });
+  const metricLabel =
+    metric === "milk_yield_l" ? "Надой" : metricNames[metric] || metric;
+  const chartTitle =
+    metric === "milk_yield_l"
+      ? `Суммарный надой${cow ? " животного" : " по стаду"} за интервал`
+      : `Среднее за интервал: ${metricLabel.toLowerCase()}${cow ? " животного" : " по стаду"}`;
   return (
     <>
+      <p className="muted">{chartTitle}. Время в часовом поясе устройства.</p>
       <div className="toolbar">
         <select
           aria-label="Метрика"
@@ -299,11 +415,20 @@ export function History({ cow, farm }: { cow?: string; farm?: string }) {
           <option value={168}>Неделя</option>
         </select>
       </div>
-      <ErrorBox error={q.error} />
+      <ErrorBox error={q.error} retry={() => void q.refetch()} />
+      {q.isPlaceholderData && (
+        <p className="note" role="status">
+          Показан предыдущий период. Загружаем выбранный…
+        </p>
+      )}
+      <ErrorBox error={metrics.error} retry={() => void metrics.refetch()} />
       {q.isPending ? (
-        <p>Загрузка истории…</p>
-      ) : q.data?.some((p) => p.value !== null) ? (
+        <Loading>Загрузка истории…</Loading>
+      ) : q.isError && !q.data ? null : q.data?.some(
+          (p) => p.value !== null,
+        ) ? (
         <Chart
+          title={chartTitle}
           points={q.data}
           unit={
             metric === "milk_yield_l"
@@ -312,13 +437,21 @@ export function History({ cow, farm }: { cow?: string; farm?: string }) {
           }
         />
       ) : (
-        <Empty>Нет показаний за выбранный период</Empty>
+        <Empty description="Выберите другой период или дождитесь новых показаний симулятора.">
+          Нет показаний за выбранный период
+        </Empty>
       )}
     </>
   );
 }
 export function CowDetail() {
   const { id } = useParams();
+  const location = useLocation();
+  const returnTo =
+    typeof location.state?.from === "string" &&
+    location.state.from.startsWith("/monitor")
+      ? location.state.from
+      : "/monitor";
   const [form, setForm] = useState(false);
   const [recordPage, setRecordPage] = useState(1);
   const q = useQuery({
@@ -334,16 +467,17 @@ export function CowDetail() {
   });
   return (
     <>
-      <Link className="back-link" to="/monitor">
+      <Link className="back-link" to={returnTo} state={{ restore: true }}>
         Вернуться к монитору
       </Link>
-      <ErrorBox error={q.error} />
+      <ErrorBox error={q.error} retry={() => void q.refetch()} />
+      {q.isPending && <Loading>Загрузка карточки…</Loading>}
       {q.data && (
         <>
           <div className="page-heading">
             <div>
               <span className="eyebrow">
-                КАРТОЧКА ЖИВОТНОГО · {q.data.farm_id}
+                КАРТОЧКА ЖИВОТНОГО · {farmName(q.data.farm_id)}
               </span>
               <h1>
                 {q.data.id} <span className="light-title">{q.data.name}</span>
@@ -360,26 +494,53 @@ export function CowDetail() {
               Анализ задерживается. Показан последний завершённый результат.
             </div>
           )}
-          <div className="metric-grid">
-            {Object.entries(metricNames).map(([key, label]) => {
-              const m = q.data.latest[key];
-              return (
-                <article className="panel metric-card" key={key}>
-                  <span>{label}</span>
-                  <strong>
-                    {m ? m.value.toFixed(2) : "—"} <small>{m?.unit}</small>
-                  </strong>
-                  <small className={m?.stale ? "stale" : "muted"}>
-                    {m
-                      ? m.stale
-                        ? "Показание устарело"
-                        : "Последнее показание"
-                      : "Нет показаний"}
-                  </small>
-                  <small>{time(m?.recorded_at)}</small>
-                </article>
-              );
-            })}
+          <div className="metric-sections">
+            {[
+              [
+                "Основные показатели",
+                [
+                  "body_temperature_c",
+                  "heart_rate_bpm",
+                  "respiratory_rate_bpm",
+                ],
+              ],
+              ["Активность", ["activity_index", "steps_per_min"]],
+              [
+                "Питание и пищеварение",
+                [
+                  "rumen_ph",
+                  "rumination_min_1h",
+                  "feed_intake_kg_1h",
+                  "water_intake_l_1h",
+                ],
+              ],
+            ].map(([group, keys]) => (
+              <section key={String(group)} className="metric-section">
+                <h2>{group}</h2>
+                <div className="metric-grid">
+                  {(keys as string[]).map((key) => {
+                    const label = metricNames[key];
+                    const m = q.data!.latest[key];
+                    return (
+                      <article className="panel metric-card" key={key}>
+                        <span>{label}</span>
+                        <strong>
+                          {m ? number(m.value) : "—"} <small>{m?.unit}</small>
+                        </strong>
+                        <small className={m?.stale ? "stale" : "muted"}>
+                          {m
+                            ? m.stale
+                              ? "Показание устарело"
+                              : "Последнее показание"
+                            : "Нет показаний"}
+                        </small>
+                        <small>{time(m?.recorded_at)}</small>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
           </div>
           <section className="panel">
             <h2>История показателей</h2>
@@ -388,26 +549,52 @@ export function CowDetail() {
           <section className="panel">
             <div className="section-heading">
               <h2>Журнал наблюдений</h2>
-              <button onClick={() => setForm(!form)}>
+              <button
+                aria-expanded={form}
+                aria-controls="cow-manual-form"
+                onClick={() => setForm(!form)}
+              >
                 {form ? "Свернуть форму" : "Добавить запись"}
               </button>
             </div>
             {form && (
-              <ManualForm
-                cow={id}
-                onSaved={() => {
-                  setForm(false);
-                  void records.refetch();
-                }}
-              />
+              <div id="cow-manual-form">
+                <ManualForm
+                  cow={id}
+                  onSaved={() => {
+                    setForm(false);
+                    void records.refetch();
+                  }}
+                />
+              </div>
             )}
-            <ErrorBox error={records.error} />
+            <ErrorBox
+              error={records.error}
+              retry={() => void records.refetch()}
+            />
+            {records.isPending && <Loading>Загрузка журнала…</Loading>}
             {records.data?.items.length ? (
               records.data.items.map((rec) =>
                 rec.entry_type === "manual" ? (
                   <RecordCard key={rec.data.id} record={rec.data} />
                 ) : (
-                  <article className="record" key={rec.data.id}>
+                  <details
+                    className={"record timeline-" + rec.entry_type}
+                    key={rec.data.id}
+                  >
+                    <summary>
+                      {rec.entry_type === "prediction"
+                        ? "Анализ показателей"
+                        : "Уведомление"}{" "}
+                      · {time(rec.event_at)}{" "}
+                      <Badge
+                        status={
+                          rec.entry_type === "prediction"
+                            ? rec.data.status
+                            : rec.data.state
+                        }
+                      />
+                    </summary>
                     <div className="section-heading">
                       <strong>
                         {rec.entry_type === "prediction"
@@ -426,17 +613,22 @@ export function CowDetail() {
                     {rec.entry_type === "prediction" ? (
                       <p>
                         Модель: {rec.data.model_version}. Оценка аномальности:{" "}
-                        {rec.data.anomaly_score?.toFixed(3) ?? "нет"}.
+                        {rec.data.anomaly_score == null
+                          ? "нет"
+                          : number(rec.data.anomaly_score, 3)}
+                        .
                       </p>
                     ) : (
                       <Link to="/alerts">Открыть уведомления</Link>
                     )}
-                  </article>
+                  </details>
                 ),
               )
-            ) : (
-              <Empty>Наблюдений пока нет</Empty>
-            )}
+            ) : records.isSuccess ? (
+              <Empty description="Добавьте осмотр, доение или другое наблюдение.">
+                Наблюдений пока нет
+              </Empty>
+            ) : null}
             <Pager
               page={recordPage}
               total={records.data?.total || 0}
@@ -460,18 +652,31 @@ function RecordCard({ record }: { record: RecordEntry }) {
     enabled: history,
   });
   return (
-    <article className="record">
-      <div className="section-heading">
+    <details className="record timeline-manual">
+      <summary>
         <strong>
           {kinds[record.kind] || record.kind} · {time(record.observed_at)}
         </strong>
-        <span>Версия {record.version}</span>
-      </div>
+      </summary>
+      <p className="muted">Версия {record.version}</p>
       <dl>
         {Object.entries(record.payload).map(([k, v]) => (
           <div key={k}>
             <dt>{fieldLabels[k] || k}</dt>
-            <dd>{String(v)}</dd>
+            <dd>
+              {k === "test"
+                ? labTests[String(v)]?.name || String(v)
+                : k === "unit"
+                  ? (
+                      {
+                        "mmol/L": "ммоль/л",
+                        "cells/mL": "клеток/мл",
+                      } as Record<string, string>
+                    )[String(v)] || String(v)
+                  : typeof v === "number"
+                    ? number(v)
+                    : String(v)}
+            </dd>
           </div>
         ))}
       </dl>
@@ -480,36 +685,51 @@ function RecordCard({ record }: { record: RecordEntry }) {
         {record.created_by_name || record.created_by}
       </small>
       <div className="actions">
-        <button onClick={() => setEdit(!edit)}>Исправить</button>
-        <button onClick={() => setHistory(!history)}>
+        <button
+          aria-expanded={edit}
+          aria-controls={"edit-" + record.id}
+          onClick={() => setEdit(!edit)}
+        >
+          Исправить
+        </button>
+        <button
+          aria-expanded={history}
+          aria-controls={"revisions-" + record.id}
+          onClick={() => setHistory(!history)}
+        >
           История исправлений
         </button>
       </div>
       {edit && (
-        <ManualForm
-          cow={record.cow_id}
-          record={record}
-          onSaved={() => setEdit(false)}
-        />
+        <div id={"edit-" + record.id}>
+          <ManualForm
+            cow={record.cow_id}
+            record={record}
+            onSaved={() => setEdit(false)}
+          />
+        </div>
       )}
-      <ErrorBox error={q.error} />
-      {history &&
-        q.data?.map((v, i) => (
-          <div className="revision" key={i}>
-            Версия {String(v.version)} · {String(v.reason)} ·{" "}
-            {time(String(v.created_at))}
-            <dl>
-              {Object.entries((v.payload || {}) as Record<string, unknown>).map(
-                ([key, value]) => (
+      <ErrorBox error={q.error} retry={() => void q.refetch()} />
+      <div id={"revisions-" + record.id}>
+        {history && q.isPending && <Loading />}
+        {history &&
+          q.data?.map((v, i) => (
+            <div className="revision" key={i}>
+              Версия {String(v.version)} · {String(v.reason)} ·{" "}
+              {time(String(v.created_at))}
+              <dl>
+                {Object.entries(
+                  (v.payload || {}) as Record<string, unknown>,
+                ).map(([key, value]) => (
                   <div key={key}>
                     <dt>{fieldLabels[key] || key}</dt>
                     <dd>{String(value)}</dd>
                   </div>
-                ),
-              )}
-            </dl>
-          </div>
-        ))}
-    </article>
+                ))}
+              </dl>
+            </div>
+          ))}
+      </div>
+    </details>
   );
 }
