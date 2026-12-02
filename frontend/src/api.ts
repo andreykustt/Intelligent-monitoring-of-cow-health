@@ -32,9 +32,11 @@ export async function api<T>(
   method = "GET",
   body?: unknown,
   idempotency?: string,
+  signal?: AbortSignal,
 ): Promise<T> {
   const response = await fetch("/api/v1" + path, {
     method,
+    signal,
     credentials: "same-origin",
     headers: {
       "Content-Type": "application/json",
@@ -86,3 +88,14 @@ export function time(value?: string | null) {
 }
 
 export type TimelineEntry = components["schemas"]["TimelineEntry"];
+
+export const number = (value: number, digits = 2) =>
+  new Intl.NumberFormat("ru-RU", { maximumFractionDigits: digits }).format(
+    value,
+  );
+export const farmName = (id: string) => (id === "demo" ? "Учебная ферма" : id);
+export const scenarioNames: Record<string, string> = {
+  normal: "Обычные колебания",
+  anomaly: "Устойчивые отклонения",
+  missing: "Пропуски показателей",
+};

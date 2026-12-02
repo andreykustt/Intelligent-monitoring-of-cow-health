@@ -44,7 +44,7 @@ First v1 implementation: no deployed consumers existed. api.md/data-contracts.md
 
 ### Remaining limits
 
-- Browser installation/testing was explicitly excluded by the user. Playwright scenarios are supplied but were not run; visual rendering/accessibility and browser reconnect interaction remain unverified. Default CI acceptance uses HTTP, not browser installation.
+- On 2026-11-19 the user explicitly requested browser installation: Chromium QA and two Playwright scenarios passed, with visual/accessibility defects documented in `docs/design/ui-ux-audit-2026-11-19.md`. Screen reader, other browser engines, real touch and browser reconnect interaction remain unverified. Default CI acceptance uses HTTP, not browser installation.
 - Real licensed datasets were not researched/integrated in this implementation. Model is a synthetic feature-level educational baseline; no clinical validation or disease prediction.
 - Finalized analysis windows are immutable; late historical backfill does not silently rewrite them. A 10s arrival settling delay reduces partial-window races.
 - Simulator distribution ranges are code-configured; UI adjusts metrics/frequencies/scenario, not arbitrary distributions. Replay is inline and bounded to 1000 events. Restart of an ambiguous active simulator marks it failed rather than claiming lossless continuation.
@@ -76,3 +76,29 @@ See [the improvement backlog](improvement-plan.md). Start with isolated regressi
 - Изменения сгруппированы в девять частей: настройки репозитория; общие Go-компоненты и БД; телеметрия и симулятор; API и контракты; ML; React-интерфейс; Docker-развёртывание; интеграционные проверки и CI; документация, UX-аудит и план доработки.
 - Перед коммитами проверены кандидаты на добавление: значения пяти секретных переменных из локального `.env` и приватные ключи не обнаружены, файлов больше 2 МБ нет. `.env`, зависимости, сборки, кэши и модели исключены правилами Git.
 - Убрана лишняя пустая строка в конце `scripts/http_client.py`, найденная `git diff --cached --check`; поведение кода не менялось. Проверки приложения повторно не запускались. Коммиты созданы локально, отправка в удалённый репозиторий не выполнялась.
+
+## 2026-11-19 — Полный UI/UX-аудит по ui-ux-pro-max
+
+- Создан `docs/design/ui-ux-audit-2026-11-19.md`: аудит девяти экранов, сетки и отступов, типографики, контраста, иконок, форм, таблиц, графиков, навигации, состояний и адаптивности; предложены общие визуальные правила и порядок исправлений.
+- Проверены исходники JSX/CSS, выполнены локальные поиски навыка и расчёт контраста CSS-пар. Подтверждена доступность оболочки через curl: HTTP 200.
+- Браузер не устанавливался; скриншоты, отрисовка на разных ширинах, zoom, screen reader и браузерная производительность не проверялись. Выводы по геометрии обозначены как расчёты/риски, а не наблюдения на снимках.
+- Исполняемый код, визуальные стили и зависимости не менялись. Результат — отчёт, а не выполненные UI-задачи.
+
+## 2026-11-19 — Проверка в установленном Chromium
+
+- По новому прямому запросу пользователя установлен Chromium 159.0.8154.6 для существующего Playwright в `/tmp/cowhealth-browsers`; зависимости проекта и ОС не менялись.
+- Проверены девять экранов на четырёх ширинах (36 основных снимков), живой график, запуск/пауза/возобновление/остановка симуляции, мобильная прокрутка таблицы, клавиатурное меню и реакции на подменённые HTTP 503. Симуляция остановлена; учебные запись и животное остались в локальной БД.
+- В `frontend/e2e/app.spec.ts` исправлены селекторы навигации, не совпадавшие с доступными именами из-за Unicode-иконок; наблюдение помечено тестовым комментарием. Первый запуск: 2 failed на селекторах, повтор после исправления: 2 passed (4.4s). Дефект доступных имён интерфейса не исправлялся.
+- UI/UX-отчёт дополнен браузерными измерениями: переполнение входа на 375 (ширина 440), скрытый sidebar в Tab-порядке, Escape, ложное пустое состояние/вход при 503, несовпадающие контейнеры на 39 px, поля осмотра на 23 px, потеря параметров монитора, фактический fallback-шрифт.
+- Артефакты: `/tmp/cowhealth-browser-audit-2026-11-19`. Стили, приложение и контракты не менялись, найденные дефекты не закрыты. Реальный zoom, другие движки, screen reader, профилирование и восстановление WS остаются непроверенными.
+- `npm run lint` и `git diff --check` прошли. Сборка приложения повторно не запускалась: изменения ограничены тестом и документацией.
+
+
+## 2026-11-19 — Реализация исправлений UI/UX по аудиту
+
+- Переработаны `frontend/src/style.css`, `App.tsx`, `components.tsx`, `monitor.tsx`, `manual.tsx`, `management.tsx`; добавлен лениво загружаемый `chart.tsx`, в `api.ts` — отмена запросов и общие русские форматтеры. Единая сетка/отступы, системный шрифт, читаемые подписи, контраст, SVG, адаптация девяти экранов, предметные формы, доступная валидация и таблица графика.
+- Исправлены подтверждённые браузером дефекты: переполнение входа, скрытое меню в Tab-порядке, Escape/возврат фокуса, разъезд полей и контейнеров, ложная пустота/вход при 503, потеря фильтров и прокрутки монитора. Уведомления и административные действия получили локальные состояния; журнал сворачивается, расширенная конфигурация симуляции раскрывается отдельно.
+- Добавлен `frontend/e2e/ux.spec.ts`, уточнён `app.spec.ts`: итог **17 passed (29.3s)**. Проверены формы/ошибки/сохранение ввода, клавиатура, 375/768/1280/1920, 640×450, длинные значения, восстановление прокрутки, отсутствие лишних поисковых запросов, сохранение canvas и управление симуляцией. Сброс пароля и ошибки сервисов подменялись только в тестовой вкладке; реальные пароли не менялись.
+- `npm run lint`, TypeScript/Vite в `docker compose build web` и `git diff --check` прошли. Хостовый build ограничен правами на `node_modules/.vite-temp`; Docker-сборка успешна. Обновлён только локальный web-контейнер. Контракты, БД, серверные права и ML не менялись, новых зависимостей нет.
+- [Отчёт с соответствием пунктам аудита](design/ui-ux-fixes-2026-11-19.md). 40 итоговых снимков/замеров — `/tmp/cowhealth-ui-after-2026-11-19`; переполнений страницы и pageerror при обходе нет. Учебные записи/животные остались в локальной БД, симуляция остановлена.
+- Не заявляются полный WCAG-аудит, screen reader, другие браузерные движки, настоящий touch/zoom и количественные INP/LCP/CLS. Серверные задачи общего плана этим визуальным проходом не закрыты. Новые изменения не коммитились.

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
@@ -12,14 +12,28 @@ import {
   type Cow,
   metricNames,
   time,
+  number,
+  farmName,
+  scenarioNames,
 } from "./api";
-import { Badge, ErrorBox, Empty, Pager } from "./components";
+import {
+  Badge,
+  ErrorBox,
+  Empty,
+  Pager,
+  Loading,
+  Updated,
+  ValidatedForm,
+  useDebounced,
+} from "./components";
 export function AlertsPage({ farm }: { farm: string }) {
   const [state, setState] = useState("");
   const [page, setPage] = useState(1);
   const [error, setError] = useState<unknown>();
   const [selected, setSelected] = useState("");
   const [note, setNote] = useState("");
+  const [acting, setActing] = useState(false);
+  const [actionSuccess, setActionSuccess] = useState("");
   const client = useQueryClient();
   const q = useQuery({
     queryKey: ["alerts", farm, state, page],
@@ -43,12 +57,26 @@ export function AlertsPage({ farm }: { farm: string }) {
   });
   async function act(id: string, action: string) {
     setError(undefined);
+    setActing(true);
+    setActionSuccess("");
     try {
       await api(`/alerts/${id}/${action}`, "POST", { note });
       setNote("");
-      await client.invalidateQueries();
+      setActionSuccess(
+        action === "resolve"
+          ? "Уведомление закрыто"
+          : "Уведомление подтверждено",
+      );
+      await client.invalidateQueries({
+        predicate: (q) =>
+          ["alerts", "alert", "overview", "records"].includes(
+            String(q.queryKey[0]),
+          ),
+      });
     } catch (e) {
       setError(e);
+    } finally {
+      setActing(false);
     }
   }
   return (
@@ -78,10 +106,10 @@ export function AlertsPage({ farm }: { farm: string }) {
             <option value="resolved">Закрытые</option>
           </select>
         </div>
-        <ErrorBox error={q.error || error} />
+        <ErrorBox error={q.error} retry={() => void q.refetch()} />
         {q.isPending ? (
           <p>Загрузка…</p>
-        ) : !q.data?.items.length ? (
+        ) : q.isError && !q.data ? null : !q.data?.items.length ? (
           <Empty>Уведомлений пока нет</Empty>
         ) : (
           q.data.items.map((a) => (
@@ -93,17 +121,40 @@ export function AlertsPage({ farm }: { farm: string }) {
               <h3>Необычное сочетание показателей</h3>
               <p>Последнее обнаружение: {time(a.last_seen)}</p>
               <button
-                onClick={() => setSelected(selected === a.id ? "" : a.id)}
+                aria-expanded={selected === a.id}
+                aria-controls={"alert-" + a.id}
+                onClick={() => {
+                  setSelected(selected === a.id ? "" : a.id);
+                  setNote("");
+                  setError(undefined);
+                  setActionSuccess("");
+                }}
               >
                 Подробности и действия
               </button>
               {selected === a.id && (
-                <div className="alert-detail">
-                  <ErrorBox error={detail.error} />
+                <div className="alert-detail" id={"alert-" + a.id}>
+                  {detail.isPending && <Loading />}
+                  <ErrorBox
+                    error={detail.error}
+                    retry={() => void detail.refetch()}
+                  />
+                  <ErrorBox error={error} />
+                  {actionSuccess && (
+                    <p className="success" role="status">
+                      {actionSuccess}
+                    </p>
+                  )}
                   <p>
                     Модель: {detail.data?.prediction.model_version} · оценка
                     аномальности:{" "}
-                    {detail.data?.prediction.anomaly_score?.toFixed(3)}
+                    {detail.data?.prediction.anomaly_score == null
+                      ? "Нет оценки"
+                      : number(detail.data.prediction.anomaly_score, 3)}
+                  </p>
+                  <p>
+                    Конец окна анализа:{" "}
+                    {time(detail.data?.prediction.window_end)}
                   </p>
                   <p className="note">
                     Оценка не является вероятностью заболевания.
@@ -112,7 +163,7 @@ export function AlertsPage({ farm }: { farm: string }) {
                     <>
                       <label>
                         Комментарий
-                        <input
+                        <textarea
                           value={note}
                           onChange={(e) => setNote(e.target.value)}
                           placeholder="Что проверено или предпринято"
@@ -120,12 +171,15 @@ export function AlertsPage({ farm }: { farm: string }) {
                       </label>
                       <div className="actions">
                         {a.state === "open" && (
-                          <button onClick={() => void act(a.id, "acknowledge")}>
+                          <button
+                            disabled={acting}
+                            onClick={() => void act(a.id, "acknowledge")}
+                          >
                             Подтвердить
                           </button>
                         )}
                         <button
-                          disabled={!note.trim()}
+                          disabled={acting || !note.trim()}
                           onClick={() => void act(a.id, "resolve")}
                         >
                           Закрыть с комментарием
@@ -135,7 +189,15 @@ export function AlertsPage({ farm }: { farm: string }) {
                   )}
                   {detail.data?.actions.map((x, i) => (
                     <p key={i}>
-                      {time(x.created_at)} · {x.action} · {x.note}
+                      {time(x.created_at)} ·{" "}
+                      {(
+                        {
+                          acknowledge: "Подтверждено",
+                          resolve: "Закрыто",
+                          created: "Создано",
+                        } as Record<string, string>
+                      )[x.action] || x.action}{" "}
+                      · {x.note}
                     </p>
                   ))}
                 </div>
@@ -165,6 +227,14 @@ export function SimulationsPage({ farm }: { farm: string }) {
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
   const [edit, setEdit] = useState<Simulation>();
+  const [creating, setCreating] = useState(false);
+  const [commands, setCommands] = useState<
+    Record<string, { target: string; at: number }>
+  >({});
+  const [commandErrors, setCommandErrors] = useState<Record<string, unknown>>(
+    {},
+  );
+  const formRef = useRef<HTMLDivElement>(null);
   const [interval, setIntervalValue] = useState(5000);
   const [mode, setMode] = useState("synthetic");
   const client = useQueryClient();
@@ -176,12 +246,51 @@ export function SimulationsPage({ farm }: { farm: string }) {
       ),
     refetchInterval: 3000,
   });
+  useEffect(() => {
+    setCommands((old) =>
+      Object.fromEntries(
+        Object.entries(old).filter(
+          ([id, command]) =>
+            !q.data?.items.some(
+              (s) =>
+                s.id === id &&
+                (s.state === command.target ||
+                  ["failed", "completed"].includes(s.state)),
+            ),
+        ),
+      ),
+    );
+  }, [q.data]);
+  useEffect(() => {
+    if (edit || creating)
+      requestAnimationFrame(() =>
+        formRef.current?.querySelector<HTMLElement>("input,select")?.focus(),
+      );
+  }, [edit, creating]);
   async function command(id: string, action: string) {
+    setCommandErrors((old) => ({ ...old, [id]: undefined }));
+    setCommands((old) => ({
+      ...old,
+      [id]: {
+        target: (
+          { pause: "paused", resume: "running", stop: "stopped" } as Record<
+            string,
+            string
+          >
+        )[action],
+        at: Date.now(),
+      },
+    }));
     try {
       await api(`/simulations/${id}/${action}`, "POST");
-      await client.invalidateQueries();
+      await client.invalidateQueries({ queryKey: ["simulations"] });
     } catch (e) {
-      setError(e);
+      setCommands((old) => {
+        const next = { ...old };
+        delete next[id];
+        return next;
+      });
+      setCommandErrors((old) => ({ ...old, [id]: e }));
     }
   }
   return (
@@ -192,225 +301,295 @@ export function SimulationsPage({ farm }: { farm: string }) {
           <h1>Симуляции</h1>
           <p>Управление учебной телеметрией без подключения оборудования.</p>
         </div>
-      </div>
-      <section className="panel">
-        <h2>{edit ? "Изменение конфигурации" : "Новая симуляция"}</h2>
-        <form
-          key={edit?.id || "new"}
-          onSubmit={async (e) => {
-            e.preventDefault();
+        <button
+          className="primary"
+          aria-expanded={creating || !!edit}
+          aria-controls="simulation-form"
+          onClick={() => {
+            setCreating(true);
+            setEdit(undefined);
+            setMode("synthetic");
+            setIntervalValue(5000);
             setError(undefined);
-            setBusy(true);
-            const f = new FormData(e.currentTarget);
-            try {
-              const config: SimConfig = {
-                ...defaultConfig,
-                cow_count: Number(f.get("count")),
-                duration_seconds: Number(f.get("duration")),
-                scenario: String(f.get("scenario")) as SimConfig["scenario"],
-                mode: mode as SimConfig["mode"],
-                seed: Number(f.get("seed")),
-                metrics_enabled: f.getAll("metrics").map(String),
-                interval_ms_by_metric: Object.fromEntries(
-                  f
-                    .getAll("metrics")
-                    .map((m) => [String(m), Number(f.get("interval_" + m))]),
-                ),
-                playback_speed: Number(f.get("speed") || 1),
-                replay:
-                  mode === "replay"
-                    ? JSON.parse(String(f.get("replay")))
-                    : undefined,
-              };
-              await api(
-                edit ? `/simulations/${edit.id}/config` : "/simulations",
-                edit ? "PATCH" : "POST",
-                edit ? config : { farm_id: farm, config },
-              );
-              setEdit(undefined);
-              await client.invalidateQueries();
-            } catch (err) {
-              setError(err);
-            } finally {
-              setBusy(false);
-            }
           }}
         >
-          <div className="form-grid">
-            <label>
-              Животных
-              <input
-                type="number"
-                name="count"
-                min={1}
-                max={1000}
-                defaultValue={edit?.config.cow_count || 200}
-                readOnly={!!edit}
-                required
-              />
-            </label>
-            <label>
-              Длительность, секунд
-              <input
-                type="number"
-                name="duration"
-                min={1}
-                max={86400}
-                defaultValue={edit?.config.duration_seconds || 7200}
-                required
-              />
-            </label>
-            <label>
-              Сценарий
-              <select
-                name="scenario"
-                defaultValue={edit?.config.scenario || "normal"}
-              >
-                <option value="normal">Обычные колебания</option>
-                <option value="anomaly">Устойчивые отклонения</option>
-                <option value="missing">Пропуски показателей</option>
-              </select>
-            </label>
-            <label>
-              Режим
-              <select
-                value={mode}
-                disabled={!!edit}
-                onChange={(e) => setMode(e.target.value)}
-              >
-                <option value="synthetic">Генерация</option>
-                <option value="replay">Повтор истории</option>
-              </select>
-            </label>
-            <label>
-              Seed
-              <input
-                type="number"
-                name="seed"
-                defaultValue={edit?.config.seed || 42}
-              />
-            </label>
-            <label>
-              Общий интервал, мс
-              <input
-                type="number"
-                value={interval}
-                min={1000}
-                max={3600000}
-                onChange={(e) => setIntervalValue(Number(e.target.value))}
-              />
-            </label>
-          </div>
-          <div className="metric-options">
-            {Object.entries(metricNames).map(([key, label]) => (
-              <label key={key} className="metric-option">
-                <span>
+          Новая симуляция
+        </button>
+      </div>
+      {(creating || edit) && (
+        <section className="panel" id="simulation-form">
+          <div ref={formRef}>
+            <h2>{edit ? "Изменение конфигурации" : "Новая симуляция"}</h2>
+            <ValidatedForm
+              key={edit?.id || "new"}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setError(undefined);
+                setBusy(true);
+                const f = new FormData(e.currentTarget);
+                try {
+                  const config: SimConfig = {
+                    ...defaultConfig,
+                    cow_count: Number(f.get("count")),
+                    duration_seconds: Number(f.get("duration")),
+                    scenario: String(
+                      f.get("scenario"),
+                    ) as SimConfig["scenario"],
+                    mode: mode as SimConfig["mode"],
+                    seed: Number(f.get("seed")),
+                    metrics_enabled: f.getAll("metrics").map(String),
+                    interval_ms_by_metric: Object.fromEntries(
+                      f
+                        .getAll("metrics")
+                        .map((m) => [
+                          String(m),
+                          Number(f.get("interval_" + m)),
+                        ]),
+                    ),
+                    playback_speed: Number(f.get("speed") || 1),
+                    replay:
+                      mode === "replay"
+                        ? JSON.parse(String(f.get("replay")))
+                        : undefined,
+                  };
+                  await api(
+                    edit ? `/simulations/${edit.id}/config` : "/simulations",
+                    edit ? "PATCH" : "POST",
+                    edit ? config : { farm_id: farm, config },
+                  );
+                  setEdit(undefined);
+                  setCreating(false);
+                  await client.invalidateQueries({ queryKey: ["simulations"] });
+                } catch (err) {
+                  setError(err);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <div className="form-grid">
+                <label>
+                  Животных
                   <input
-                    type="checkbox"
-                    name="metrics"
-                    value={key}
-                    defaultChecked={
-                      edit ? edit.config.metrics_enabled.includes(key) : true
-                    }
+                    type="number"
+                    name="count"
+                    min={1}
+                    max={1000}
+                    defaultValue={edit?.config.cow_count || 200}
+                    readOnly={!!edit}
+                    required
                   />
-                  {label}
-                </span>
-                <input
-                  aria-label={"Интервал: " + label}
-                  key={key + interval + edit?.id}
-                  type="number"
-                  name={"interval_" + key}
-                  min={1000}
-                  max={3600000}
-                  defaultValue={
-                    edit?.config.interval_ms_by_metric[key] || interval
-                  }
-                />
-                <small>мс</small>
-              </label>
-            ))}
+                </label>
+                <label>
+                  Длительность, секунд
+                  <input
+                    type="number"
+                    name="duration"
+                    min={1}
+                    max={86400}
+                    defaultValue={edit?.config.duration_seconds || 7200}
+                    required
+                  />
+                </label>
+                <label>
+                  Сценарий
+                  <select
+                    name="scenario"
+                    defaultValue={edit?.config.scenario || "normal"}
+                  >
+                    <option value="normal">Обычные колебания</option>
+                    <option value="anomaly">Устойчивые отклонения</option>
+                    <option value="missing">Пропуски показателей</option>
+                  </select>
+                </label>
+                <label>
+                  Режим
+                  <select
+                    value={mode}
+                    disabled={!!edit}
+                    onChange={(e) => setMode(e.target.value)}
+                  >
+                    <option value="synthetic">Генерация</option>
+                    <option value="replay">Повтор истории</option>
+                  </select>
+                </label>
+              </div>
+              <details className="advanced-settings">
+                <summary>
+                  Расширенные настройки: воспроизводимость и частоты
+                </summary>
+                <div className="form-grid two-columns">
+                  <label>
+                    Начальное число генератора (seed)
+                    <input
+                      type="number"
+                      name="seed"
+                      defaultValue={edit?.config.seed ?? 42}
+                    />
+                  </label>
+                  <label>
+                    Общий интервал, мс
+                    <input
+                      type="number"
+                      value={interval}
+                      min={1000}
+                      max={3600000}
+                      onChange={(e) => setIntervalValue(Number(e.target.value))}
+                    />
+                  </label>
+                </div>
+                <div className="metric-options">
+                  {Object.entries(metricNames).map(([key, label]) => (
+                    <div key={key} className="metric-option">
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          name="metrics"
+                          value={key}
+                          defaultChecked={
+                            edit
+                              ? edit.config.metrics_enabled.includes(key)
+                              : true
+                          }
+                        />
+                        {label}
+                      </label>
+                      <label className="interval-field">
+                        <span className="sr-only">Интервал: {label}</span>
+                        <input
+                          aria-label={"Интервал: " + label}
+                          key={key + interval + edit?.id}
+                          type="number"
+                          name={"interval_" + key}
+                          min={1000}
+                          max={3600000}
+                          defaultValue={
+                            edit?.config.interval_ms_by_metric[key] || interval
+                          }
+                        />
+                        <small>мс</small>
+                      </label>
+                    </div>
+                  ))}
+                </div>
+              </details>
+              {mode === "replay" && (
+                <>
+                  <label>
+                    Скорость воспроизведения
+                    <input
+                      name="speed"
+                      type="number"
+                      min={0.01}
+                      max={100}
+                      step="any"
+                      defaultValue={1}
+                    />
+                  </label>
+                  <label>
+                    Записи JSON (до 1000)
+                    <textarea
+                      name="replay"
+                      required
+                      placeholder='[{"cow_id":"COW-001","metric_type":"body_temperature_c","value":38.6,"recorded_at":"2026-11-11T10:00:00Z"}]'
+                    />
+                  </label>
+                </>
+              )}
+              <ErrorBox error={error} />
+              <div className="actions">
+                <button className="primary" disabled={busy}>
+                  {busy
+                    ? "Отправка…"
+                    : edit
+                      ? "Изменить конфигурацию"
+                      : "Запустить симуляцию"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEdit(undefined);
+                    setCreating(false);
+                    setError(undefined);
+                  }}
+                >
+                  Отмена
+                </button>
+              </div>
+            </ValidatedForm>
           </div>
-          {mode === "replay" && (
-            <>
-              <label>
-                Скорость воспроизведения
-                <input
-                  name="speed"
-                  type="number"
-                  min={0.01}
-                  max={100}
-                  step="any"
-                  defaultValue={1}
-                />
-              </label>
-              <label>
-                Записи JSON (до 1000)
-                <textarea
-                  name="replay"
-                  required
-                  placeholder='[{"cow_id":"COW-001","metric_type":"body_temperature_c","value":38.6,"recorded_at":"2026-11-11T10:00:00Z"}]'
-                />
-              </label>
-            </>
-          )}
-          <ErrorBox error={error} />
-          <div className="actions">
-            <button className="primary" disabled={busy}>
-              {busy
-                ? "Отправка…"
-                : edit
-                  ? "Изменить конфигурацию"
-                  : "Запустить симуляцию"}
-            </button>
-            {edit && (
-              <button type="button" onClick={() => setEdit(undefined)}>
-                Отмена
-              </button>
-            )}
-          </div>
-        </form>
-      </section>
+        </section>
+      )}
       <section className="panel">
         <h2>Запуски</h2>
-        <ErrorBox error={q.error} />
+        <ErrorBox error={q.error} retry={() => void q.refetch()} />
+        {q.isPending && <Loading />}
+        <Updated at={q.dataUpdatedAt} fetching={q.isFetching} />
         {q.data?.items.length ? (
           q.data.items.map((s) => (
             <article className="record" key={s.id}>
               <div className="section-heading">
                 <strong>
-                  {s.config.cow_count} животных · {s.config.scenario}
+                  {number(s.config.cow_count, 0)} животных ·{" "}
+                  {scenarioNames[s.config.scenario]}
                 </strong>
                 <Badge status={s.state} />
               </div>
-              <small>
-                {time(s.created_at)} · {s.id}
-              </small>
+              <small>{time(s.created_at)}</small>
               <p>
                 Отправлено событий: {String(s.progress.sent || 0)} · повторов:{" "}
                 {String(s.progress.retries || 0)} · время:{" "}
                 {String(s.progress.elapsed_seconds || 0)} с
               </p>
+              <details className="technical-details">
+                <summary>Идентификатор запуска</summary>
+                <code>{s.id}</code>
+              </details>
+              <ErrorBox error={commandErrors[s.id]} />
+              {commands[s.id] && (
+                <p className="note" role="status">
+                  {Date.now() - commands[s.id].at > 15000
+                    ? "Применение занимает больше времени. Обновите статус запуска."
+                    : "Команда отправлена. Ожидаем подтверждения симулятора…"}
+                  <button onClick={() => void q.refetch()}>
+                    Обновить статус
+                  </button>
+                </p>
+              )}
               <div className="actions">
                 {s.state === "running" && (
-                  <button onClick={() => void command(s.id, "pause")}>
+                  <button
+                    disabled={!!commands[s.id]}
+                    onClick={() => void command(s.id, "pause")}
+                  >
                     Пауза
                   </button>
                 )}
                 {s.state === "paused" && (
-                  <button onClick={() => void command(s.id, "resume")}>
+                  <button
+                    disabled={!!commands[s.id]}
+                    onClick={() => void command(s.id, "resume")}
+                  >
                     Продолжить
                   </button>
                 )}
                 {["running", "paused"].includes(s.state) && (
                   <>
-                    <button onClick={() => void command(s.id, "stop")}>
+                    <button
+                      disabled={!!commands[s.id]}
+                      onClick={() => void command(s.id, "stop")}
+                    >
                       Остановить
                     </button>
                     <button
+                      disabled={!!commands[s.id]}
                       onClick={() => {
                         setEdit(s);
+                        setCreating(false);
+                        setError(undefined);
                         setMode(s.config.mode);
-                        window.scrollTo({ top: 0, behavior: "smooth" });
+                        setIntervalValue(5000);
+                        formRef.current?.scrollIntoView({ block: "start" });
                       }}
                     >
                       Настроить
@@ -420,9 +599,11 @@ export function SimulationsPage({ farm }: { farm: string }) {
               </div>
             </article>
           ))
-        ) : (
-          <Empty>Симуляций пока нет</Empty>
-        )}
+        ) : q.isSuccess ? (
+          <Empty description="Создайте запуск кнопкой «Новая симуляция».">
+            Симуляций пока нет
+          </Empty>
+        ) : null}
         <Pager page={page} total={q.data?.total || 0} onChange={setPage} />
       </section>
     </>
@@ -433,13 +614,24 @@ export function AnimalsPage({ farm }: { farm: string }) {
   const [saved, setSaved] = useState(false);
   const [editing, setEditing] = useState<Cow>();
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebounced(search);
   const [page, setPage] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const client = useQueryClient();
+  useEffect(() => {
+    if (editing)
+      requestAnimationFrame(() =>
+        formRef.current
+          ?.querySelector<HTMLElement>("input:not([readonly]),select")
+          ?.focus(),
+      );
+  }, [editing]);
   const q = useQuery({
-    queryKey: ["animals", farm, page, search],
+    queryKey: ["animals", farm, page, debouncedSearch],
     queryFn: () =>
       api<Page<Cow>>(
-        `/cows?farm_id=${farm}&page=${page}&q=${encodeURIComponent(search)}`,
+        `/cows?farm_id=${farm}&page=${page}&q=${encodeURIComponent(debouncedSearch)}`,
       ),
   });
   return (
@@ -453,11 +645,19 @@ export function AnimalsPage({ farm }: { farm: string }) {
       </div>
       <section className="panel">
         <h2>{editing ? "Изменить животное" : "Добавить животное"}</h2>
-        <form
+        <ValidatedForm
+          onChange={() => {
+            setSaved(false);
+            setError(undefined);
+          }}
+          ref={formRef}
           key={editing?.id || "new"}
           onSubmit={async (e) => {
             e.preventDefault();
-            const f = new FormData(e.currentTarget);
+            const form = e.currentTarget;
+            const f = new FormData(form);
+            setBusy(true);
+            setError(undefined);
             try {
               await api(
                 "/cows" + (editing ? "/" + editing.id : ""),
@@ -466,13 +666,16 @@ export function AnimalsPage({ farm }: { farm: string }) {
               );
               setSaved(true);
               setEditing(undefined);
-              await client.invalidateQueries();
+              form.reset();
+              await client.invalidateQueries({ queryKey: ["animals"] });
             } catch (err) {
               setError(err);
+            } finally {
+              setBusy(false);
             }
           }}
         >
-          <div className="form-grid">
+          <div className="form-grid two-columns">
             <label>
               Номер животного
               <input
@@ -494,16 +697,22 @@ export function AnimalsPage({ farm }: { farm: string }) {
             </label>
           </div>
           <ErrorBox error={error} />
-          {saved && <p className="success">Данные сохранены</p>}
+          {saved && (
+            <p className="success" role="status">
+              Данные сохранены
+            </p>
+          )}
           <div className="actions">
-            <button className="primary">Сохранить</button>
+            <button className="primary" disabled={busy}>
+              {busy ? "Сохранение…" : "Сохранить"}
+            </button>
             {editing && (
               <button type="button" onClick={() => setEditing(undefined)}>
                 Отмена
               </button>
             )}
           </div>
-        </form>
+        </ValidatedForm>
       </section>
       <section className="panel">
         <input
@@ -515,7 +724,9 @@ export function AnimalsPage({ farm }: { farm: string }) {
           }}
           aria-label="Поиск животных"
         />
-        <ErrorBox error={q.error} />
+        <ErrorBox error={q.error} retry={() => void q.refetch()} />
+        {q.isPending && <Loading />}
+        {q.isSuccess && !q.data.items.length && <Empty />}
         {q.data?.items.map((c) => (
           <div className="summary-row" key={c.id}>
             <Link to={"/cows/" + c.id}>
@@ -524,6 +735,8 @@ export function AnimalsPage({ farm }: { farm: string }) {
             <button
               onClick={() => {
                 setEditing(c);
+                formRef.current?.scrollIntoView({ block: "start" });
+                setError(undefined);
                 setSaved(false);
               }}
             >
@@ -541,7 +754,21 @@ export function UsersPage({ user }: { user: Identity }) {
   const [editing, setEditing] = useState<User>();
   const [error, setError] = useState<unknown>();
   const [reset, setReset] = useState("");
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordError, setPasswordError] = useState<unknown>();
+  const [passwordSuccess, setPasswordSuccess] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const client = useQueryClient();
+  useEffect(() => {
+    if (editing)
+      requestAnimationFrame(() =>
+        formRef.current
+          ?.querySelector<HTMLElement>("input:not([readonly]),select")
+          ?.focus(),
+      );
+  }, [editing]);
   const q = useQuery({
     queryKey: ["users", page],
     queryFn: () => api<Page<User>>("/users?page=" + page),
@@ -557,11 +784,20 @@ export function UsersPage({ user }: { user: Identity }) {
       </div>
       <section className="panel">
         <h2>{editing ? "Изменение доступа" : "Новый пользователь"}</h2>
-        <form
+        <ValidatedForm
+          onChange={() => {
+            setSaved(false);
+            setError(undefined);
+          }}
+          ref={formRef}
           key={editing?.id || "new"}
           onSubmit={async (e) => {
             e.preventDefault();
-            const f = new FormData(e.currentTarget);
+            const form = e.currentTarget;
+            const f = new FormData(form);
+            setBusy(true);
+            setError(undefined);
+            setSaved(false);
             try {
               await api(
                 "/users" + (editing ? "/" + editing.id : ""),
@@ -575,9 +811,13 @@ export function UsersPage({ user }: { user: Identity }) {
                 },
               );
               setEditing(undefined);
-              await client.invalidateQueries();
+              setSaved(true);
+              form.reset();
+              await client.invalidateQueries({ queryKey: ["users"] });
             } catch (err) {
               setError(err);
+            } finally {
+              setBusy(false);
             }
           }}
         >
@@ -612,67 +852,114 @@ export function UsersPage({ user }: { user: Identity }) {
               </select>
             </label>
           </div>
-          <div className="actions">
-            {user.farms.map((f) => (
-              <label className="check" key={f}>
+          <fieldset>
+            <legend>Доступ к фермам</legend>
+            <div className="actions">
+              {user.farms.map((f) => (
+                <label className="check" key={f}>
+                  <input
+                    type="checkbox"
+                    name="farms"
+                    value={f}
+                    defaultChecked={editing ? editing.farms.includes(f) : true}
+                  />
+                  {farmName(f)}
+                </label>
+              ))}
+              <label className="check">
                 <input
                   type="checkbox"
-                  name="farms"
-                  value={f}
-                  defaultChecked={editing ? editing.farms.includes(f) : true}
+                  name="active"
+                  defaultChecked={editing?.active ?? true}
                 />
-                {f}
+                Активен
               </label>
-            ))}
-            <label className="check">
-              <input
-                type="checkbox"
-                name="active"
-                defaultChecked={editing?.active ?? true}
-              />
-              Активен
-            </label>
-          </div>
+            </div>
+          </fieldset>
+          {editing && (
+            <p className="note">
+              Изменение роли, ферм или блокировка завершит действующие сессии
+              пользователя.
+            </p>
+          )}
           <ErrorBox error={error} />
+          {saved && (
+            <p className="success" role="status">
+              Доступ сохранён
+            </p>
+          )}
           <div className="actions">
-            <button className="primary">Сохранить</button>
+            <button className="primary" disabled={busy}>
+              {busy ? "Сохранение…" : "Сохранить"}
+            </button>
             {editing && (
               <button type="button" onClick={() => setEditing(undefined)}>
                 Отмена
               </button>
             )}
           </div>
-        </form>
+        </ValidatedForm>
       </section>
       <section className="panel">
-        <ErrorBox error={q.error} />
+        <ErrorBox error={q.error} retry={() => void q.refetch()} />
+        {q.isPending && <Loading />}
+        {q.isSuccess && !q.data.items.length && <Empty />}
         {q.data?.items.map((u) => (
-          <article className="record" key={u.id}>
+          <article className="record user-row" key={u.id}>
             <div className="section-heading">
               <strong>{u.username}</strong>
               <span>
-                {u.role} · {u.active ? "Активен" : "Заблокирован"}
+                {u.role === "admin" ? "Администратор" : "Оператор"} ·{" "}
+                {u.active ? "Активен" : "Заблокирован"}
               </span>
             </div>
-            <p>Фермы: {u.farms.join(", ")}</p>
+            <p>Фермы: {u.farms.map(farmName).join(", ")}</p>
             <div className="actions">
-              <button onClick={() => setEditing(u)}>Изменить доступ</button>
-              <button onClick={() => setReset(reset === u.id ? "" : u.id)}>
+              <button
+                onClick={() => {
+                  setEditing(u);
+                  formRef.current?.scrollIntoView({ block: "start" });
+                  setError(undefined);
+                }}
+              >
+                Изменить доступ
+              </button>
+              <button
+                aria-expanded={reset === u.id}
+                aria-controls={"password-" + u.id}
+                onClick={() => {
+                  setReset(reset === u.id ? "" : u.id);
+                  setPasswordError(undefined);
+                  setPasswordSuccess("");
+                }}
+              >
                 Сбросить пароль
               </button>
             </div>
+            {passwordSuccess === u.id && (
+              <p className="success" role="status">
+                Пароль изменён, сессии завершены
+              </p>
+            )}
             {reset === u.id && (
-              <form
+              <ValidatedForm
+                id={"password-" + u.id}
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  const f = new FormData(e.currentTarget);
+                  const form = e.currentTarget;
+                  const f = new FormData(form);
+                  setPasswordBusy(true);
+                  setPasswordError(undefined);
                   try {
                     await api("/users/" + u.id + "/password", "POST", {
                       password: f.get("password"),
                     });
                     setReset("");
+                    setPasswordSuccess(u.id);
                   } catch (err) {
-                    setError(err);
+                    setPasswordError(err);
+                  } finally {
+                    setPasswordBusy(false);
                   }
                 }}
               >
@@ -686,8 +973,20 @@ export function UsersPage({ user }: { user: Identity }) {
                     required
                   />
                 </label>
-                <button>Установить и отозвать сессии</button>
-              </form>
+                <ErrorBox error={passwordError} />
+                <p className="note">
+                  Не менее 12 символов. После смены пароля действующие сессии
+                  будут завершены.
+                </p>
+                <button disabled={passwordBusy}>
+                  {passwordBusy
+                    ? "Сохранение…"
+                    : "Установить и отозвать сессии"}
+                </button>
+                <button type="button" onClick={() => setReset("")}>
+                  Отмена
+                </button>
+              </ValidatedForm>
             )}
           </article>
         ))}
