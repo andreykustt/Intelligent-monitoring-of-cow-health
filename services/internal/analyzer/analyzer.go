@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"cowhealth/internal/platform"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"net/http"
 	"time"
 )
+
+//go:embed features.sql
+var windowFeaturesSQL string
 
 type result struct {
 	Status string   `json:"status"`
@@ -54,7 +58,7 @@ func analyze(ctx context.Context, db *pgxpool.Pool, client *http.Client, cow str
 	for _, metric := range []string{"body_temperature_c", "heart_rate_bpm", "activity_index"} {
 		var count int
 		var mean, std, slope float64
-		e := db.QueryRow(ctx, `WITH minutes AS(SELECT date_trunc('minute',recorded_at) t,avg(value) v FROM sensor_measurements WHERE cow_id=$1 AND metric_type=$2 AND recorded_at>=$3 AND recorded_at<$4 GROUP BY 1) SELECT count(*),COALESCE(avg(v),0),COALESCE(stddev_pop(v),0),COALESCE(regr_slope(v,extract(epoch FROM t)/60),0) FROM minutes`, cow, metric, end.Add(-time.Hour), end).Scan(&count, &mean, &std, &slope)
+		e := db.QueryRow(ctx, windowFeaturesSQL, cow, metric, end.Add(-time.Hour), end).Scan(&count, &mean, &std, &slope)
 		if e != nil {
 			return e
 		}
