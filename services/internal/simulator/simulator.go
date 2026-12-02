@@ -21,6 +21,7 @@ type run struct {
 	Cows            []string
 	Started         time.Time
 	Last            map[string]time.Time
+	Values          map[string]float64
 	RNG             *rand.Rand
 	Sent, Retries   int
 	ReplayIndex     int
@@ -113,8 +114,20 @@ func status(ctx context.Context, a *run, p *platform.Publisher) bool {
 	defer cancel()
 	return p.Publish(c, "simulation.status_changed.v1", b) == nil
 }
+
+// nextSyntheticValue limits each sample's movement and pulls it toward the
+// current scenario target. The band is a demo parameter, not a clinical range.
+func nextSyntheticValue(previous, target, band, noise float64) float64 {
+	step := (target-previous)*0.15 + noise*band*0.12
+	step = math.Max(-band*0.25, math.Min(band*0.25, step))
+	return math.Max(0, previous+step)
+}
+
 func generate(ctx context.Context, a *run, client *http.Client) {
 	base := map[string]float64{"body_temperature_c": 38.6, "heart_rate_bpm": 65, "respiratory_rate_bpm": 25, "activity_index": 0.5, "steps_per_min": 12, "rumen_ph": 6.4, "rumination_min_1h": 25, "feed_intake_kg_1h": 2, "water_intake_l_1h": 4}
+	if a.Values == nil {
+		a.Values = make(map[string]float64)
+	}
 	for _, m := range a.Config.Metrics {
 		if time.Since(a.Last[m]) < time.Duration(a.Config.Intervals[m])*time.Millisecond {
 			continue
@@ -127,19 +140,29 @@ func generate(ctx context.Context, a *run, client *http.Client) {
 			if a.Config.Scenario == "missing" && i%5 == 0 {
 				continue
 			}
-			v := base[m] * (1 + a.RNG.NormFloat64()*.025)
+			target := base[m]
 			if a.Config.Scenario == "anomaly" && i%10 == 0 {
 				switch m {
 				case "body_temperature_c":
-					v += 2
+					target += 2
 				case "heart_rate_bpm":
-					v += 40
+					target += 40
 				case "activity_index":
-					v = .1
+					target = .1
 				}
 			}
-			v = math.Max(0, v)
-			e := telemetry.Event{Version: 1, ID: platform.ID(), Simulation: a.ID, Cow: cow, Sensor: cow + ":" + m, Recorded: time.Now().UTC(), Metric: m, Value: v, Source: "synthetic"}
+			sensor := cow + ":" + m
+			previous, seen := a.Values[sensor]
+			if !seen {
+				previous = target
+			}
+			band := base[m] * 0.05
+			if m == "body_temperature_c" {
+				band = 0.2
+			}
+			v := nextSyntheticValue(previous, target, band, a.RNG.NormFloat64())
+			a.Values[sensor] = v
+			e := telemetry.Event{Version: 1, ID: platform.ID(), Simulation: a.ID, Cow: cow, Sensor: sensor, Recorded: time.Now().UTC(), Metric: m, Value: v, Source: "synthetic"}
 			if !send(ctx, a, e, client) {
 				a.State = "failed"
 				return
