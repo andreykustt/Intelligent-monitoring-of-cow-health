@@ -64,6 +64,7 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("GET /api/v1/alerts", s.alerts)
 	protected.HandleFunc("GET /api/v1/alerts/{id}", s.alert)
 	protected.HandleFunc("POST /api/v1/alerts/{id}/{action}", s.alertAction)
+	protected.HandleFunc("POST /api/v1/alerts/resolve-all", s.resolveAlerts)
 	protected.HandleFunc("GET /api/v1/simulations", s.simulations)
 	protected.HandleFunc("POST /api/v1/simulations", s.simulationCreate)
 	protected.HandleFunc("GET /api/v1/simulations/{id}", s.simulation)

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SimulationLog, type LiveReading } from "./simulation-log";
+import type { components as ApiSchema } from "./api-schema";
 import { Link } from "react-router-dom";
 import {
   api,
@@ -35,6 +36,8 @@ export function AlertsPage({ farm }: { farm: string }) {
   const [note, setNote] = useState("");
   const [acting, setActing] = useState(false);
   const [actionSuccess, setActionSuccess] = useState("");
+  const [bulkError, setBulkError] = useState<unknown>();
+  const [bulkSuccess, setBulkSuccess] = useState("");
   const client = useQueryClient();
   const q = useQuery({
     queryKey: ["alerts", farm, state, page],
@@ -43,19 +46,36 @@ export function AlertsPage({ farm }: { farm: string }) {
   });
   const detail = useQuery({
     queryKey: ["alert", selected],
-    queryFn: () =>
-      api<
-        Alert & {
-          actions: { action: string; note: string; created_at: string }[];
-          prediction: {
-            anomaly_score: number;
-            model_version: string;
-            window_end: string;
-          };
-        }
-      >("/alerts/" + selected),
+    queryFn: () => api<ApiSchema["schemas"]["AlertDetail"]>("/alerts/" + selected),
     enabled: !!selected,
   });
+  function refreshAlerts() {
+    return client.invalidateQueries({
+      predicate: (query) =>
+        ["alerts", "alert", "overview", "records"].includes(String(query.queryKey[0])),
+    });
+  }
+  async function resolveAll() {
+    if (!window.confirm("Закрыть все открытые и подтверждённые уведомления на выбранной ферме? Закрытые уведомления останутся в истории.")) return;
+    setActing(true);
+    setBulkError(undefined);
+    setBulkSuccess("");
+    try {
+      const result = await api<ApiSchema["schemas"]["ResolveAlertsResult"]>(
+        "/alerts/resolve-all", "POST", { farm_id: farm },
+      );
+      setSelected("");
+      setPage(1);
+      setBulkSuccess(result.resolved_count
+        ? `Закрыто уведомлений: ${result.resolved_count}`
+        : "На ферме нет незакрытых уведомлений");
+      await refreshAlerts();
+    } catch (e) {
+      setBulkError(e);
+    } finally {
+      setActing(false);
+    }
+  }
   async function act(id: string, action: string) {
     setError(undefined);
     setActing(true);
@@ -68,12 +88,7 @@ export function AlertsPage({ farm }: { farm: string }) {
           ? "Уведомление закрыто"
           : "Уведомление подтверждено",
       );
-      await client.invalidateQueries({
-        predicate: (q) =>
-          ["alerts", "alert", "overview", "records"].includes(
-            String(q.queryKey[0]),
-          ),
-      });
+      await refreshAlerts();
     } catch (e) {
       setError(e);
     } finally {
@@ -106,7 +121,12 @@ export function AlertsPage({ farm }: { farm: string }) {
             <option value="acknowledged">Подтверждённые</option>
             <option value="resolved">Закрытые</option>
           </select>
+          <button type="button" disabled={acting || !farm} onClick={() => void resolveAll()}>
+            Закрыть все незакрытые
+          </button>
         </div>
+        <ErrorBox error={bulkError} />
+        {bulkSuccess && <p className="success" role="status">{bulkSuccess}</p>}
         <ErrorBox error={q.error} retry={() => void q.refetch()} />
         {q.isPending ? (
           <p>Загрузка…</p>
@@ -146,20 +166,7 @@ export function AlertsPage({ farm }: { farm: string }) {
                       {actionSuccess}
                     </p>
                   )}
-                  <p>
-                    Модель: {detail.data?.prediction.model_version} · оценка
-                    аномальности:{" "}
-                    {detail.data?.prediction.anomaly_score == null
-                      ? "Нет оценки"
-                      : number(detail.data.prediction.anomaly_score, 3)}
-                  </p>
-                  <p>
-                    Конец окна анализа:{" "}
-                    {time(detail.data?.prediction.window_end)}
-                  </p>
-                  <p className="note">
-                    Оценка не является вероятностью заболевания.
-                  </p>
+                  {detail.data && <AlertSummary prediction={detail.data.prediction} />}
                   {a.state !== "resolved" && (
                     <>
                       <label>
@@ -211,6 +218,65 @@ export function AlertsPage({ farm }: { farm: string }) {
     </>
   );
 }
+const analysisUnits: Record<string, string> = {
+  body_temperature_c: "°C",
+  heart_rate_bpm: "уд/мин",
+};
+function AlertSummary({ prediction }: { prediction: ApiSchema["schemas"]["AlertPrediction"] }) {
+  const metrics = prediction.metric_summary;
+  const score = prediction.anomaly_score;
+  return (
+    <>
+      <h4>Почему сработало уведомление</h4>
+      {score !== null && score > 0 && prediction.status === "anomaly" && (
+        <>
+          {prediction.model_version === "synthetic-lof-v1" && (
+            <p>В обучающих данных вокруг этого сочетания показателей плотность похожих окон оказалась ниже, чем вокруг его ближайших соседей.</p>
+          )}
+          <p>
+            Оценка аномальности за этот период —{" "}
+            <strong>{score < 0.0001 ? "менее 0,0001" : number(score, 4)}</strong>.
+            Модель отметила аномалию, потому что оценка превысила порог срабатывания (0).
+          </p>
+        </>
+      )}
+      <p>
+        Измерения с {time(prediction.window_start)} до {time(prediction.window_end)}.
+      </p>
+      {metrics?.length ? (
+        <div className="table-scroll" tabIndex={0} role="region" aria-label="Показатели, использованные при анализе">
+          <table>
+            <thead>
+              <tr><th scope="col">Показатель</th><th scope="col">Среднее</th><th scope="col">Разброс¹</th><th scope="col">Как менялся</th></tr>
+            </thead>
+            <tbody>
+              {metrics.map((metric) => {
+                const unit = analysisUnits[metric.metric_type];
+                const hourlyChange = metric.slope_per_minute * 60;
+                const change = number(Math.abs(hourlyChange), 3);
+                return (
+                  <tr key={metric.metric_type}>
+                    <th scope="row">{metricNames[metric.metric_type] ?? metric.metric_type}</th>
+                    <td>{number(metric.mean, 3)} {unit}</td>
+                    <td>{number(metric.stddev, 4)} {unit}</td>
+                    <td>
+                      {change === "0" ? "Почти без изменений" :
+                        `${hourlyChange > 0 ? "Рост" : "Снижение"} примерно на ${change}${unit ? ` ${unit}` : ""} за час`}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <p className="technical-details">¹ Типичный разброс минутных значений вокруг среднего. Изменение за час оценено по общему тренду.</p>
+        </div>
+      ) : (
+        <p>Для этого уведомления значения, использованные при анализе, не были сохранены.</p>
+      )}
+    </>
+  );
+}
+
 const defaultConfig: SimConfig = {
   cow_count: 200,
   metrics_enabled: Object.keys(metricNames),
@@ -536,7 +602,7 @@ export function SimulationsPage({ farm, readings, connected }: {
         <h2>Запуски</h2>
         <ErrorBox error={q.error} retry={() => void q.refetch()} />
         {q.isPending && <Loading />}
-        <Updated at={q.dataUpdatedAt} fetching={q.isFetching} />
+        <Updated at={q.dataUpdatedAt} />
         {q.data?.items.length ? (
           q.data.items.map((s) => (
             <article className="record" key={s.id}>

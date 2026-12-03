@@ -147,7 +147,7 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
 	}
 	s.paged(w, r, `SELECT item,row_number() OVER(ORDER BY event_at DESC,id) ordinal FROM (
  SELECT m.id::text id,m.observed_at event_at,jsonb_build_object('entry_type','manual','event_at',m.observed_at,'data',to_jsonb(m)||jsonb_build_object('created_by_name',(SELECT username FROM users WHERE id=m.created_by))) item FROM manual_records m WHERE cow_id=$1
- UNION ALL SELECT p.id::text,p.window_end,jsonb_build_object('entry_type','prediction','event_at',p.window_end,'data',to_jsonb(p)) FROM ml_predictions p WHERE cow_id=$1
+ UNION ALL SELECT p.id::text,p.window_end,jsonb_build_object('entry_type','prediction','event_at',p.window_end,'data',(to_jsonb(p)-'metric_summary')) FROM ml_predictions p WHERE cow_id=$1
  UNION ALL SELECT a.id::text,a.created_at,jsonb_build_object('entry_type','alert','event_at',a.created_at,'data',to_jsonb(a)) FROM alerts a WHERE cow_id=$1
  )timeline`, r.PathValue("id"))
 }

@@ -660,6 +660,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/alerts/resolve-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["post_alerts_resolve_all"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -896,6 +912,56 @@ export interface components {
             schema_version: number;
             /** Format: date-time */
             created_at: string;
+        };
+        MetricSummary: {
+            metric_type: string;
+            mean: number;
+            stddev: number;
+            slope_per_minute: number;
+        };
+        AlertPrediction: {
+            id: string;
+            cow_id: string;
+            /** Format: date-time */
+            window_start: string;
+            /** Format: date-time */
+            window_end: string;
+            /** @enum {string} */
+            status: "anomaly" | "no_anomaly" | "insufficient_data";
+            anomaly_score: number | null;
+            model_version: string;
+            schema_version: number;
+            /** Format: date-time */
+            created_at: string;
+            metric_summary?: components["schemas"]["MetricSummary"][] | null;
+        };
+        AlertDetail: {
+            id: string;
+            cow_id: string;
+            /** @enum {string} */
+            state: "open" | "acknowledged" | "resolved";
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            last_seen: string;
+            condition: string;
+            prediction_id: string;
+            prediction: components["schemas"]["AlertPrediction"];
+            actions: {
+                id: string;
+                alert_id: string;
+                user_id: string;
+                action: string;
+                note: string;
+                /** Format: date-time */
+                created_at: string;
+            }[];
+        };
+        ResolveAlertsInput: {
+            farm_id: string;
+        };
+        ResolveAlertsResult: {
+            resolved_count: number;
         };
         PredictionPage: {
             items: components["schemas"]["Prediction"][];
@@ -2092,7 +2158,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Generic"];
+                    "application/json": components["schemas"]["AlertDetail"];
                 };
             };
             /** @description Typed error */
@@ -5490,6 +5556,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Generic"];
+                };
+            };
+            /** @description Typed error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Typed error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Typed error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Typed error */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Typed error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Typed error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Typed error */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post_alerts_resolve_all: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveAlertsInput"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolveAlertsResult"];
                 };
             };
             /** @description Typed error */

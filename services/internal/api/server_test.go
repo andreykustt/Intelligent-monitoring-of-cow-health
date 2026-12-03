@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -39,6 +40,24 @@ func TestPageBounds(t *testing.T) {
 		r := httptest.NewRequest("GET", "/?"+query, nil)
 		if _, _, ok := page(httptest.NewRecorder(), r); ok {
 			t.Fatal(query)
+		}
+	}
+}
+
+func TestResolveAlertsRequiresPermittedFarm(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{}`, 422},
+		{`{"farm_id":"other"}`, 403},
+	} {
+		r := httptest.NewRequest("POST", "/api/v1/alerts/resolve-all", strings.NewReader(tc.body))
+		r = r.WithContext(context.WithValue(r.Context(), identityKey{}, identity{Role: "operator", Farms: []string{"demo"}}))
+		w := httptest.NewRecorder()
+		(&Server{}).resolveAlerts(w, r)
+		if w.Code != tc.want {
+			t.Errorf("body %s: got %d, want %d", tc.body, w.Code, tc.want)
 		}
 	}
 }

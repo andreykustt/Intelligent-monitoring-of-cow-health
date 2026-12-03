@@ -1943,7 +1943,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Generic"
+                  "$ref": "#/components/schemas/AlertDetail"
                 }
               }
             }
@@ -7139,6 +7139,118 @@
           }
         ]
       }
+    },
+    "/alerts/resolve-all": {
+      "post": {
+        "operationId": "post_alerts_resolve_all",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolveAlertsResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Typed error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Typed error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Typed error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveAlertsInput"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7993,6 +8105,193 @@
           "model_version",
           "schema_version",
           "created_at"
+        ]
+      },
+      "MetricSummary": {
+        "type": "object",
+        "properties": {
+          "metric_type": {
+            "type": "string"
+          },
+          "mean": {
+            "type": "number"
+          },
+          "stddev": {
+            "type": "number"
+          },
+          "slope_per_minute": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "metric_type",
+          "mean",
+          "stddev",
+          "slope_per_minute"
+        ]
+      },
+      "AlertPrediction": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "cow_id": {
+            "type": "string"
+          },
+          "window_start": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "window_end": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "anomaly",
+              "no_anomaly",
+              "insufficient_data"
+            ]
+          },
+          "anomaly_score": {
+            "type": "number",
+            "nullable": true
+          },
+          "model_version": {
+            "type": "string"
+          },
+          "schema_version": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "metric_summary": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricSummary"
+            },
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "cow_id",
+          "window_start",
+          "window_end",
+          "status",
+          "anomaly_score",
+          "model_version",
+          "schema_version",
+          "created_at"
+        ]
+      },
+      "AlertDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "cow_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "acknowledged",
+              "resolved"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "condition": {
+            "type": "string"
+          },
+          "prediction_id": {
+            "type": "string"
+          },
+          "prediction": {
+            "$ref": "#/components/schemas/AlertPrediction"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "alert_id": {
+                  "type": "string"
+                },
+                "user_id": {
+                  "type": "string"
+                },
+                "action": {
+                  "type": "string"
+                },
+                "note": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "id",
+                "alert_id",
+                "user_id",
+                "action",
+                "note",
+                "created_at"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "cow_id",
+          "state",
+          "created_at",
+          "last_seen",
+          "condition",
+          "prediction_id",
+          "prediction",
+          "actions"
+        ]
+      },
+      "ResolveAlertsInput": {
+        "type": "object",
+        "properties": {
+          "farm_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "farm_id"
+        ]
+      },
+      "ResolveAlertsResult": {
+        "type": "object",
+        "properties": {
+          "resolved_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "resolved_count"
         ]
       },
       "PredictionPage": {

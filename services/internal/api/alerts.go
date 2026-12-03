@@ -73,3 +73,43 @@ func (s *Server) alertAction(w http.ResponseWriter, r *http.Request) {
 	}
 	platform.JSON(w, 200, map[string]string{"state": target})
 }
+
+func (s *Server) resolveAlerts(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Farm string `json:"farm_id"`
+	}
+	if !platform.Decode(w, r, &b) {
+		return
+	}
+	if strings.TrimSpace(b.Farm) == "" {
+		platform.Error(w, 422, "VALIDATION_ERROR", "Выберите ферму")
+		return
+	}
+	if !farmAllowed(r, b.Farm) {
+		platform.Error(w, 403, "FORBIDDEN", "Нет доступа к ферме")
+		return
+	}
+
+	var count int
+	err := s.DB.QueryRow(r.Context(), `
+		WITH closed AS (
+			UPDATE alerts a SET state='resolved'
+			FROM cows c
+			WHERE c.id=a.cow_id AND c.farm_id=$1 AND a.state IN ('open','acknowledged')
+			RETURNING a.id, a.cow_id
+		), actions AS (
+			INSERT INTO alert_actions(id,alert_id,user_id,action,note,created_at)
+			SELECT gen_random_uuid(),id,$2,'resolve','Закрыто массовым действием',now() FROM closed
+		), events AS (
+			INSERT INTO outbox_events(id,event_type,payload,owner)
+			SELECT gen_random_uuid(),'alert.updated.v1',
+				jsonb_build_object('id',id,'cow_id',cow_id,'farm_id',$1::text,'state','resolved'),
+				'api-service' FROM closed
+		)
+		SELECT count(*) FROM closed`, b.Farm, who(r).ID).Scan(&count)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	platform.JSON(w, 200, map[string]int{"resolved_count": count})
+}

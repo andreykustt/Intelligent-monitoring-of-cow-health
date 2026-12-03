@@ -57,7 +57,7 @@ export function OverviewPage({ farm }: { farm: string }) {
       </div>
       <ErrorBox error={q.error} retry={() => void q.refetch()} />
       {q.isPending && <Loading />}
-      <Updated at={q.dataUpdatedAt} fetching={q.isFetching} />
+      <Updated at={q.dataUpdatedAt} />
       <div className="stats">
         {[
           ["Животных в стаде", q.data?.total, "Всего зарегистрировано"],
@@ -286,7 +286,7 @@ export function Monitor({ farm }: { farm: string }) {
           </select>
         </div>
         <ErrorBox error={query.error} retry={() => void query.refetch()} />
-        <Updated at={query.dataUpdatedAt} fetching={query.isFetching} />
+        <Updated at={query.dataUpdatedAt} />
         {(query.isPlaceholderData || search !== debouncedSearch) && (
           <p className="note" role="status">
             Обновляем выборку. Пока показаны предыдущие результаты.
@@ -392,7 +392,13 @@ export function History({ cow, farm }: { cow?: string; farm?: string }) {
       : `Среднее за интервал: ${metricLabel.toLowerCase()}${cow ? " животного" : " по стаду"}`;
   return (
     <>
-      <p className="muted">{chartTitle}. Время в часовом поясе устройства.</p>
+      <p className="muted">Время в часовом поясе устройства.</p>
+      {metric === "feed_intake_kg_1h" && (
+        <p className="muted">
+          Каждое показание отражает потребление корма за предыдущий час.
+          Частота показаний задаётся в настройках симуляции.
+        </p>
+      )}
       <div className="toolbar">
         <select
           aria-label="Метрика"

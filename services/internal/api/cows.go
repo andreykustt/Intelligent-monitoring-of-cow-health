@@ -133,13 +133,21 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		s.list(w, r, `WITH bins AS(SELECT generate_series(date_bin(make_interval(secs=>$5),$3::timestamptz,'2000-01-01'),$4::timestamptz,make_interval(secs=>$5)) t), agg AS(SELECT date_bin(make_interval(secs=>$5),observed_at,'2000-01-01') t,sum((payload->>'yield_l')::double precision) value,count(*) count FROM manual_records m JOIN cows c ON c.id=m.cow_id WHERE c.farm_id=ANY($1) AND ($2='' OR cow_id=$2) AND m.kind='milkings' AND observed_at>=$3 AND observed_at<$4 AND ($6='' OR c.farm_id=$6) GROUP BY 1) SELECT jsonb_build_object('recorded_at',b.t,'value',a.value,'min',NULL,'max',NULL,'count',COALESCE(a.count,0)) FROM bins b LEFT JOIN agg a USING(t) ORDER BY b.t`, who(r).Farms, cow, start, end, bin, q.Get("farm_id"))
 		return
 	}
+	// Keep adjacent sensor samples in the same display interval and target
+	// roughly 60 points across the requested range.
+	for _, seconds := range []int{1, 5, 15, 60, 300, 900, 1800, 3600, 10800, 21600, 43200, 86400, 172800} {
+		if end.Sub(start) <= 60*time.Duration(seconds)*time.Second {
+			bin = seconds
+			break
+		}
+	}
 	s.list(w, r, `WITH bins AS(SELECT generate_series(date_bin(make_interval(secs=>$6),$4::timestamptz,'2000-01-01'),$5::timestamptz,make_interval(secs=>$6)) t), agg AS(SELECT date_bin(make_interval(secs=>$6),recorded_at,'2000-01-01') t,avg(value) mean,min(value) min,max(value) max,count(*) count FROM sensor_measurements l JOIN cows c ON c.id=l.cow_id WHERE c.farm_id=ANY($1) AND ($2='' OR cow_id=$2) AND metric_type=$3 AND recorded_at>=$4 AND recorded_at<$5 AND ($7='' OR c.farm_id=$7) GROUP BY 1) SELECT jsonb_build_object('recorded_at',b.t,'value',a.mean,'min',a.min,'max',a.max,'count',COALESCE(a.count,0)) FROM bins b LEFT JOIN agg a USING(t) ORDER BY b.t`, who(r).Farms, cow, metric, start, end, bin, q.Get("farm_id"))
 }
 func (s *Server) predictions(w http.ResponseWriter, r *http.Request) {
 	if !s.cowAllowed(w, r, r.PathValue("id")) {
 		return
 	}
-	s.paged(w, r, `SELECT to_jsonb(p) item,row_number() OVER(ORDER BY window_end DESC) ordinal FROM ml_predictions p WHERE cow_id=$1`, r.PathValue("id"))
+	s.paged(w, r, `SELECT (to_jsonb(p)-'metric_summary') item,row_number() OVER(ORDER BY window_end DESC) ordinal FROM ml_predictions p WHERE cow_id=$1`, r.PathValue("id"))
 }
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	s.one(w, r, `WITH herd AS(`+cowSelect+`) SELECT jsonb_build_object('total',count(*),'anomaly',count(*) FILTER(WHERE status='anomaly'),'no_anomaly',count(*) FILTER(WHERE status='no_anomaly'),'insufficient_data',count(*) FILTER(WHERE status='insufficient_data'),'with_data',count(*) FILTER(WHERE latest!='{}'),'alerts',(SELECT count(*) FROM alerts a JOIN cows c ON c.id=a.cow_id WHERE c.farm_id=ANY($1) AND a.state!='resolved' AND ($2='' OR c.farm_id=$2))) FROM herd WHERE farm_id=ANY($1) AND ($2='' OR farm_id=$2)`, who(r).Farms, r.URL.Query().Get("farm_id"))
