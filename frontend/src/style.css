@@ -859,6 +859,15 @@ legend {
 .record p {
   font-size: 0.875rem;
 }
+.alert-detail {
+  margin-top: 16px;
+}
+.alert-detail h4 {
+  margin-block: 0 8px;
+}
+.alert-detail .table-scroll {
+  margin-bottom: 16px;
+}
 .record > .actions {
   margin-top: 12px;
 }

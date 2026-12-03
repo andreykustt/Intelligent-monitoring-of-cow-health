@@ -52,8 +52,17 @@ func Run(ctx context.Context, db *pgxpool.Pool) {
 		platform.Pause(ctx, 5*time.Second)
 	}
 }
+
+type metricSummary struct {
+	Metric string  `json:"metric_type"`
+	Mean   float64 `json:"mean"`
+	StdDev float64 `json:"stddev"`
+	Slope  float64 `json:"slope_per_minute"`
+}
+
 func analyze(ctx context.Context, db *pgxpool.Pool, client *http.Client, cow string, end time.Time) error {
 	features := []float64{}
+	summary := []metricSummary{}
 	complete := true
 	for _, metric := range []string{"body_temperature_c", "heart_rate_bpm", "activity_index"} {
 		var count int
@@ -66,9 +75,11 @@ func analyze(ctx context.Context, db *pgxpool.Pool, client *http.Client, cow str
 			complete = false
 		}
 		features = append(features, mean, std, slope)
+		summary = append(summary, metricSummary{Metric: metric, Mean: mean, StdDev: std, Slope: slope})
 	}
 	if !complete {
 		features = nil
+		summary = nil
 	}
 	b, _ := json.Marshal(map[string]any{"cow_id": cow, "window_end": end, "window_start": end.Add(-time.Hour), "features": features, "feature_schema_version": 1})
 	req, e := http.NewRequestWithContext(ctx, "POST", platform.Env("ML_URL", "http://ml-service:8000")+"/predict", bytes.NewReader(b))
@@ -97,8 +108,12 @@ func analyze(ctx context.Context, db *pgxpool.Pool, client *http.Client, cow str
 	}
 	defer tx.Rollback(ctx)
 	pid := platform.ID()
+	var evidence any
+	if p.Status == "anomaly" && complete {
+		evidence = summary
+	}
 	var inserted string
-	e = tx.QueryRow(ctx, `INSERT INTO ml_predictions VALUES($1,$2,$3,$4,$5,$6,$7,1,now()) ON CONFLICT(cow_id,window_end,model_version,schema_version) DO UPDATE SET status=ml_predictions.status RETURNING id::text`, pid, cow, end.Add(-time.Hour), end, p.Status, p.Score, p.Model).Scan(&inserted)
+	e = tx.QueryRow(ctx, `INSERT INTO ml_predictions(id,cow_id,window_start,window_end,status,anomaly_score,model_version,schema_version,metric_summary) VALUES($1,$2,$3,$4,$5,$6,$7,1,$8) ON CONFLICT(cow_id,window_end,model_version,schema_version) DO UPDATE SET status=ml_predictions.status RETURNING id::text`, pid, cow, end.Add(-time.Hour), end, p.Status, p.Score, p.Model, evidence).Scan(&inserted)
 	if e != nil {
 		return e
 	}

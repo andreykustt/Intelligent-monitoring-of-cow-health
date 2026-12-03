@@ -28,3 +28,5 @@ Manual physical storage uses `manual_records(kind,payload jsonb)` and append-onl
 Analysis jobs are durable and retried independently. Prediction uniqueness is (cow_id,window_end,model_version,schema_version). Active alert uniqueness is (cow_id,condition) WHERE state!='resolved'. Outbox rows have an owner; each owning service publishes only its rows. Simulator reads durable simulation commands/configs and publishes actual state; API consumes state events and writes simulations. Command events are wakeup/integration notifications; database command versions are the durable reconciliation source. API owns alert_actions and changes alert state as its documented exception to analyzer ownership.
 
 Unknown/invalid worker messages are dead-lettered; transient processing errors are requeued with quorum delivery limit 5. Delivery is at-least-once. No automatic retention/partitioning. Migration rollback SQL is explicit and destructive for the initial schema; use backup and operator review.
+
+Migration 002 adds nullable `ml_predictions.metric_summary` (JSONB). New anomaly predictions store the exact per-metric inputs to inference. Existing rows keep a null summary.
