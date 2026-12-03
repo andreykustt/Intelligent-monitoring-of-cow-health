@@ -241,7 +241,7 @@ test("manual forms group quarters, show lab units and align controls", async ({
     "true",
   );
 });
-test("chart has keyboard accessible data table and preserves one canvas on update", async ({
+test("history chart shows gaps and preserves one canvas on update", async ({
   page,
 }) => {
   await login(page);
@@ -265,12 +265,8 @@ test("chart has keyboard accessible data table and preserves one canvas on updat
   await expect(
     page.locator('.chart canvas[data-instance="retained"]'),
   ).toHaveCount(1);
-  await page.getByText("Таблица значений графика", { exact: true }).click();
-  await expect(page.getByRole("table")).toBeVisible();
-  await expect(page.locator("tbody tr")).toHaveCount(3);
-  await expect(
-    page.getByRole("cell", { name: "Нет данных", exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText(/Пропуски внутри периода видны как разрывы/)).toBeVisible();
+  await expect(page.getByText("Таблица значений графика", { exact: true })).toHaveCount(0);
 });
 
 test("failed manual save retains input and offers accurate feedback", async ({
@@ -317,9 +313,17 @@ test("alert comments belong to the selected event", async ({ page }) => {
       json: {
         ...alerts[0],
         prediction: {
-          model_version: "test",
+          model_version: "synthetic-lof-v1",
+          status: "anomaly",
           anomaly_score: 0.5,
-          window_end: new Date().toISOString(),
+          window_start: "2026-12-02T14:10:00Z",
+          window_end: "2026-12-02T15:10:00Z",
+          metric_summary: [{
+            metric_type: "body_temperature_c",
+            mean: 39.8,
+            stddev: 0.2,
+            slope_per_minute: 0.01,
+          }],
         },
         actions: [],
       },
@@ -330,6 +334,14 @@ test("alert comments belong to the selected event", async ({ page }) => {
     .getByRole("button", { name: "Подробности и действия" })
     .nth(0)
     .click();
+  await expect(page.getByRole("heading", { name: "Почему сработало уведомление" })).toBeVisible();
+  await expect(page.getByText(/Оценка аномальности за этот период/)).toContainText(
+    "0,5. Модель отметила аномалию, потому что оценка превысила порог срабатывания (0).",
+  );
+  const temperature = page.getByRole("row", { name: /Температура тела/ });
+  await expect(temperature.getByRole("cell")).toHaveText([
+    "39,8 °C", "0,2 °C", "Рост примерно на 0,6 °C за час",
+  ]);
   await page
     .getByLabel("Комментарий", { exact: true })
     .fill("Комментарий первого события");

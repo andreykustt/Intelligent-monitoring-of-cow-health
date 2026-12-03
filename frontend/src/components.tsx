@@ -7,7 +7,7 @@ import {
   useState,
   type ComponentProps,
 } from "react";
-import { statusNames, type Point, time } from "./api";
+import { statusNames, type Point } from "./api";
 const LazyChart = lazy(() => import("./chart"));
 export function Icon({ name, size = 20 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
@@ -159,13 +159,16 @@ export function Loading({
     </p>
   );
 }
-export function Updated({ at, fetching }: { at: number; fetching?: boolean }) {
+const snapshotTime = new Intl.DateTimeFormat("ru-RU", {
+  year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", timeZoneName: "short",
+});
+export function Updated({ at }: { at: number }) {
   return (
     <p className="updated">
       {at
-        ? `Снимок данных: ${time(new Date(at).toISOString())}`
+        ? <>Снимок данных: <time dateTime={new Date(at).toISOString()}>{snapshotTime.format(at)}</time></>
         : "Снимок данных ещё не получен"}
-      {fetching && " · обновление…"}
     </p>
   );
 }

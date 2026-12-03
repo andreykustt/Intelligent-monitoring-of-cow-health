@@ -173,6 +173,8 @@ function Shell({ user, onLogout }: { user: Identity; onLogout: () => void }) {
     let timer: ReturnType<typeof setTimeout>;
     let retry = 0;
     const dirty = new Set<string>();
+    let historyDirty = false;
+    let lastHistoryRefresh = -Infinity;
     const all = [
       "cows",
       "cow",
@@ -186,6 +188,14 @@ function Shell({ user, onLogout }: { user: Identity; onLogout: () => void }) {
       "users",
     ];
     const refresh = () => {
+      const now = performance.now();
+      if (historyDirty && now - lastHistoryRefresh >= 30_000) {
+        dirty.add("history");
+      }
+      if (dirty.has("history")) {
+        historyDirty = false;
+        lastHistoryRefresh = now;
+      }
       if (dirty.size) {
         const keys = new Set(dirty);
         dirty.clear();
@@ -212,13 +222,14 @@ function Shell({ user, onLogout }: { user: Identity; onLogout: () => void }) {
           const parsed = JSON.parse(message.data);
           for (const event of Array.isArray(parsed) ? parsed : [parsed]) {
             const type = String(event.type);
+            if (type.startsWith("telemetry.")) historyDirty = true;
             const row = event.data?.measurement;
             if (user.role === "admin" && type === "telemetry.update.v1" &&
                 event.data?.farm_id === farm && typeof row?.event_id === "string") {
               batch.push(row);
             }
             const keys = type.startsWith("telemetry.")
-              ? ["cows", "cow", "overview", "history"]
+              ? ["cows", "cow", "overview"]
               : type.startsWith("simulation.")
                 ? ["simulations"]
                 : type.startsWith("manual_measurement.")
