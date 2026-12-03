@@ -19,5 +19,5 @@
 1. Pick ONE milestone and ONE bounded task.
 2. Read root AGENTS, relevant local AGENTS, and ONLY the contract docs required.
 3. Write a brief file-change plan, implement, run affected checks.
-4. Record what was built, changed contracts, tests and blockers in `docs/progress.md`.
+4. Summarize changes, contract updates, test results, and blockers in the task report. Keep only open work in `docs/progress.md`.
 5. Start a new agent session for another bounded task; keep instructions stable during a session.
