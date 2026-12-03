@@ -279,6 +279,5 @@ Makefile                     Сокращённые команды разраб�
 - [Модель и ограничения машинного обучения](docs/ml.md).
 - [Запуск, демонстрация и резервное копирование](docs/operations.md).
 - [План реализации](docs/implementation-plan.md), [приёмочные сценарии](docs/acceptance.md).
-- [Текущие задачи](docs/progress.md).
 - [Результат локального нагрузочного прогона](docs/load-report.json).
 - [Описание интерфейса](docs/design/interface.md).
