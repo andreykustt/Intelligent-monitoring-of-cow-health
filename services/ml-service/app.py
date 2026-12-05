@@ -1,12 +1,14 @@
 from datetime import datetime, timedelta
 from pathlib import Path
 import math
+import os
 import joblib
 from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 app = FastAPI(title="Cow Health anomaly demo")
-artifact = joblib.load(Path(__file__).parent / "artifacts/model.joblib")
+artifact = joblib.load(Path(__file__).parent / os.environ.get("MODEL_ARTIFACT", "artifacts/model.joblib"))
+feature_count = artifact["model"].n_features_in_
 
 class PredictionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -19,8 +21,8 @@ class PredictionRequest(BaseModel):
     @field_validator("features")
     @classmethod
     def finite_features(cls, value):
-        if value is not None and (len(value) != 9 or not all(math.isfinite(x) for x in value)):
-            raise ValueError("Expected nine finite features or null")
+        if value is not None and not all(math.isfinite(x) for x in value):
+            raise ValueError("Expected finite features or null")
         return value
 
     @model_validator(mode="after")
@@ -29,6 +31,9 @@ class PredictionRequest(BaseModel):
             raise ValueError("Timezone required")
         if self.window_end - self.window_start != timedelta(hours=1):
             raise ValueError("Expected one-hour window")
+        if (self.features is not None and self.feature_schema_version == artifact["schema"]
+                and len(self.features) != feature_count):
+            raise ValueError(f"Expected {feature_count} features for this schema")
         return self
 
 @app.get("/health/ready")

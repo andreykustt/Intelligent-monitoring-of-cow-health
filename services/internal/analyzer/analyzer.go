@@ -12,8 +12,14 @@ import (
 	"time"
 )
 
-//go:embed features.sql
+//go:embed features_v2.sql
 var windowFeaturesSQL string
+
+const featureSchema = 2
+
+// Order is part of schema 2. Latest hourly totals already cover the preceding hour.
+var denseMetrics = []string{"body_temperature_c", "heart_rate_bpm", "respiratory_rate_bpm", "activity_index", "steps_per_min"}
+var latestMetrics = []string{"rumen_ph", "rumination_min_1h", "feed_intake_kg_1h", "water_intake_l_1h"}
 
 type result struct {
 	Status string   `json:"status"`
@@ -60,28 +66,53 @@ type metricSummary struct {
 	Slope  float64 `json:"slope_per_minute"`
 }
 
+func windowFeatures(ctx context.Context, db *pgxpool.Pool, cow string, end time.Time) ([]float64, []metricSummary, error) {
+	rows, err := db.Query(ctx, windowFeaturesSQL, cow, denseMetrics, latestMetrics, end)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	type measurement struct {
+		count int
+		stats metricSummary
+	}
+	byMetric := make(map[string]measurement)
+	for rows.Next() {
+		var m measurement
+		if err := rows.Scan(&m.stats.Metric, &m.count, &m.stats.Mean, &m.stats.StdDev, &m.stats.Slope); err != nil {
+			return nil, nil, err
+		}
+		byMetric[m.stats.Metric] = m
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	features := make([]float64, 0, len(denseMetrics)*3+len(latestMetrics))
+	summary := make([]metricSummary, 0, len(denseMetrics))
+	for _, metric := range denseMetrics {
+		m := byMetric[metric]
+		if m.count < 48 {
+			return nil, nil, nil
+		}
+		features = append(features, m.stats.Mean, m.stats.StdDev, m.stats.Slope)
+		summary = append(summary, m.stats)
+	}
+	for _, metric := range latestMetrics {
+		m := byMetric[metric]
+		if m.count == 0 {
+			return nil, nil, nil
+		}
+		features = append(features, m.stats.Mean)
+	}
+	return features, summary, nil
+}
+
 func analyze(ctx context.Context, db *pgxpool.Pool, client *http.Client, cow string, end time.Time) error {
-	features := []float64{}
-	summary := []metricSummary{}
-	complete := true
-	for _, metric := range []string{"body_temperature_c", "heart_rate_bpm", "activity_index"} {
-		var count int
-		var mean, std, slope float64
-		e := db.QueryRow(ctx, windowFeaturesSQL, cow, metric, end.Add(-time.Hour), end).Scan(&count, &mean, &std, &slope)
-		if e != nil {
-			return e
-		}
-		if count < 48 {
-			complete = false
-		}
-		features = append(features, mean, std, slope)
-		summary = append(summary, metricSummary{Metric: metric, Mean: mean, StdDev: std, Slope: slope})
+	features, summary, e := windowFeatures(ctx, db, cow, end)
+	if e != nil {
+		return e
 	}
-	if !complete {
-		features = nil
-		summary = nil
-	}
-	b, _ := json.Marshal(map[string]any{"cow_id": cow, "window_end": end, "window_start": end.Add(-time.Hour), "features": features, "feature_schema_version": 1})
+	b, _ := json.Marshal(map[string]any{"cow_id": cow, "window_end": end, "window_start": end.Add(-time.Hour), "features": features, "feature_schema_version": featureSchema})
 	req, e := http.NewRequestWithContext(ctx, "POST", platform.Env("ML_URL", "http://ml-service:8000")+"/predict", bytes.NewReader(b))
 	if e != nil {
 		return e
@@ -109,11 +140,11 @@ func analyze(ctx context.Context, db *pgxpool.Pool, client *http.Client, cow str
 	defer tx.Rollback(ctx)
 	pid := platform.ID()
 	var evidence any
-	if p.Status == "anomaly" && complete {
+	if p.Status == "anomaly" && features != nil {
 		evidence = summary
 	}
 	var inserted string
-	e = tx.QueryRow(ctx, `INSERT INTO ml_predictions(id,cow_id,window_start,window_end,status,anomaly_score,model_version,schema_version,metric_summary) VALUES($1,$2,$3,$4,$5,$6,$7,1,$8) ON CONFLICT(cow_id,window_end,model_version,schema_version) DO UPDATE SET status=ml_predictions.status RETURNING id::text`, pid, cow, end.Add(-time.Hour), end, p.Status, p.Score, p.Model, evidence).Scan(&inserted)
+	e = tx.QueryRow(ctx, `INSERT INTO ml_predictions(id,cow_id,window_start,window_end,status,anomaly_score,model_version,schema_version,metric_summary) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(cow_id,window_end,model_version,schema_version) DO UPDATE SET status=ml_predictions.status RETURNING id::text`, pid, cow, end.Add(-time.Hour), end, p.Status, p.Score, p.Model, featureSchema, evidence).Scan(&inserted)
 	if e != nil {
 		return e
 	}
