@@ -16,6 +16,7 @@ import (
 var windowFeaturesSQL string
 
 const featureSchema = 2
+const minAnalyzedMinutes = 48
 
 // Order is part of schema 2. Latest hourly totals already cover the preceding hour.
 var denseMetrics = []string{"body_temperature_c", "heart_rate_bpm", "respiratory_rate_bpm", "activity_index", "steps_per_min"}
@@ -32,25 +33,47 @@ func Run(ctx context.Context, db *pgxpool.Pool) {
 	client := &http.Client{Timeout: 5 * time.Second}
 	for ctx.Err() == nil {
 		_, _ = db.Exec(ctx, `INSERT INTO analysis_jobs(cow_id,window_end) SELECT cow_id,date_bin(interval '5 minutes',recorded_at,'2000-01-01')+interval '5 minutes' FROM sensor_measurements WHERE recorded_at>now()-interval '90 days' AND recorded_at<date_bin(interval '5 minutes',now(),'2000-01-01') GROUP BY 1,2 HAVING max(received_at)<now()-interval '10 seconds' ON CONFLICT DO NOTHING`)
-		rows, e := db.Query(ctx, "SELECT cow_id,window_end FROM analysis_jobs WHERE completed_at IS NULL AND next_attempt_at<=now() ORDER BY window_end LIMIT 200")
+		rows, e := db.Query(ctx, `SELECT j.cow_id,c.farm_id,j.window_end
+		    FROM analysis_jobs j JOIN cows c ON c.id=j.cow_id
+		    WHERE j.completed_at IS NULL AND j.next_attempt_at<=now()
+		    ORDER BY j.window_end,j.cow_id LIMIT 200`)
 		if e != nil {
 			platform.Pause(ctx, time.Second)
 			continue
 		}
 		type job struct {
-			Cow string
-			End time.Time
+			Cow  string
+			Farm string
+			End  time.Time
 		}
 		jobs := []job{}
 		for rows.Next() {
 			var j job
-			if rows.Scan(&j.Cow, &j.End) == nil {
+			if rows.Scan(&j.Cow, &j.Farm, &j.End) == nil {
 				jobs = append(jobs, j)
 			}
 		}
 		rows.Close()
+		type windowKey struct {
+			farm string
+			end  time.Time
+		}
+		type snapshot struct {
+			window herdWindow
+			err    error
+		}
+		herds := make(map[windowKey]snapshot)
 		for _, j := range jobs {
-			e = analyze(ctx, db, client, j.Cow, j.End)
+			key := windowKey{j.Farm, j.End.UTC()}
+			herd, loaded := herds[key]
+			if !loaded {
+				herd.window, herd.err = loadHerdWindow(ctx, db, j.Farm, j.End)
+				herds[key] = herd
+			}
+			e = herd.err
+			if e == nil {
+				e = analyze(ctx, db, client, j.Cow, j.End, herd.window.deviations(j.Cow))
+			}
 			if e != nil {
 				_, _ = db.Exec(ctx, "UPDATE analysis_jobs SET attempts=attempts+1,last_error=$3,next_attempt_at=now()+interval '30 seconds' WHERE cow_id=$1 AND window_end=$2", j.Cow, j.End, e.Error())
 			}
@@ -91,7 +114,7 @@ func windowFeatures(ctx context.Context, db *pgxpool.Pool, cow string, end time.
 	summary := make([]metricSummary, 0, len(denseMetrics))
 	for _, metric := range denseMetrics {
 		m := byMetric[metric]
-		if m.count < 48 {
+		if m.count < minAnalyzedMinutes {
 			return nil, nil, nil
 		}
 		features = append(features, m.stats.Mean, m.stats.StdDev, m.stats.Slope)
@@ -107,7 +130,7 @@ func windowFeatures(ctx context.Context, db *pgxpool.Pool, cow string, end time.
 	return features, summary, nil
 }
 
-func analyze(ctx context.Context, db *pgxpool.Pool, client *http.Client, cow string, end time.Time) error {
+func analyze(ctx context.Context, db *pgxpool.Pool, client *http.Client, cow string, end time.Time, herd []herdComparison) error {
 	features, summary, e := windowFeatures(ctx, db, cow, end)
 	if e != nil {
 		return e
@@ -133,6 +156,11 @@ func analyze(ctx context.Context, db *pgxpool.Pool, client *http.Client, cow str
 	if p.Model == "" || (p.Status != "anomaly" && p.Status != "no_anomaly" && p.Status != "insufficient_data") {
 		return fmt.Errorf("invalid model response")
 	}
+	var herdEvidence any
+	if len(herd) > 0 {
+		p.Status = "anomaly"
+		herdEvidence = herd
+	}
 	tx, e := db.Begin(ctx)
 	if e != nil {
 		return e
@@ -144,7 +172,10 @@ func analyze(ctx context.Context, db *pgxpool.Pool, client *http.Client, cow str
 		evidence = summary
 	}
 	var inserted string
-	e = tx.QueryRow(ctx, `INSERT INTO ml_predictions(id,cow_id,window_start,window_end,status,anomaly_score,model_version,schema_version,metric_summary) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(cow_id,window_end,model_version,schema_version) DO UPDATE SET status=ml_predictions.status RETURNING id::text`, pid, cow, end.Add(-time.Hour), end, p.Status, p.Score, p.Model, featureSchema, evidence).Scan(&inserted)
+	e = tx.QueryRow(ctx, `INSERT INTO ml_predictions(id,cow_id,window_start,window_end,status,anomaly_score,model_version,schema_version,metric_summary,herd_evidence)
+	    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+	    ON CONFLICT(cow_id,window_end,model_version,schema_version) DO UPDATE SET status=ml_predictions.status
+	    RETURNING id::text`, pid, cow, end.Add(-time.Hour), end, p.Status, p.Score, p.Model, featureSchema, evidence, herdEvidence).Scan(&inserted)
 	if e != nil {
 		return e
 	}
