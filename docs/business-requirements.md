@@ -1,105 +1,105 @@
-# Cow Health Monitor — business requirements (MVP draft)
+# Интеллектуальный мониторинг здоровья коров — бизнес-требования (черновик MVP)
 
-> Status: working draft for business-analysis alignment, not an approved farm deployment specification. The items below summarize intended business needs; technical implementation remains governed by the existing architecture, data contracts, ML scope and acceptance documents.
+> Статус: рабочий черновик для согласования результатов бизнес-анализа, а не утверждённая спецификация внедрения на ферме. Ниже обобщены предполагаемые бизнес-потребности; техническая реализация по-прежнему определяется существующими документами по архитектуре, контрактам данных, области применения ML и приёмке.
 
-## 1. Business context and problem
+## 1. Бизнес-контекст и проблема
 
-Dairy farms need timely visibility into animal condition to prioritize veterinary checks and reduce avoidable operational losses associated with late recognition of health problems. Relevant losses may include treatment, discarded or reduced milk output, additional labor and premature culling. These are **potential loss categories**, not measured losses for a particular farm.
+Молочным фермам необходима своевременная информация о состоянии животных, чтобы определять приоритеты ветеринарных осмотров и сокращать предотвратимые операционные потери, связанные с поздним выявлением проблем со здоровьем. К таким потерям могут относиться затраты на лечение, выбракованное молоко или снижение удоев, дополнительные трудозатраты и преждевременная выбраковка животных. Это **потенциальные категории потерь**, а не измеренные потери конкретной фермы.
 
-**Reference business case:** a herd of **3,500 cows** at an EcoNiva farm, per the project stakeholder's working assumption. This is an economic-planning scenario, **not** proof of current farm data, sensor coverage, or tested MVP capacity. Confirm the number of lactating cows separately when modeling mastitis.
+**Базовый бизнес-сценарий:** стадо из **3 500 коров** на ферме «ЭкоНивы», согласно рабочему предположению заинтересованной стороны проекта. Это сценарий экономического планирования, **а не** подтверждение актуальных данных фермы, охвата датчиками или проверенной производительности MVP. При моделировании мастита необходимо отдельно уточнить численность лактирующих коров.
 
-**Business proposition:** make unusual patterns in incoming measurements visible to a farm operator earlier, so staff can decide which animals need examination. The system supports human decision-making; it does not diagnose disease or recommend treatment.
+**Ценностное предложение:** раньше выявлять для оператора фермы нетипичные закономерности во входящих измерениях, чтобы сотрудники могли определить, какие животные нуждаются в осмотре. Система поддерживает принятие решений человеком; она не диагностирует заболевания и не рекомендует лечение.
 
-## 2. Target users and stakeholders
+## 2. Целевые пользователи и заинтересованные стороны
 
-| Stakeholder | Business need | MVP system role |
+| Заинтересованная сторона | Бизнес-потребность | Роль в MVP |
 |---|---|---|
-| Farm manager / buyer | Understand herd-level trends, possible avoided losses and value of deployment | May review outputs; **no separate role in MVP** |
-| Veterinarian / livestock-health specialist | Identify animals needing a closer check and review their history | `operator` account where access is granted |
-| Farm employee recording examinations and milking data | Enter observations consistently, view alerts and record follow-up | `operator` |
-| Farm system administrator | Manage users, animals and demonstration settings | `admin` |
+| Руководитель фермы / покупатель | Понимать тенденции по стаду, возможные предотвращённые потери и ценность внедрения | Может знакомиться с результатами; **отдельной роли в MVP нет** |
+| Ветеринар / специалист по здоровью животных | Определять животных, которым требуется более тщательный осмотр, и изучать их историю | Учётная запись `operator` при предоставлении доступа |
+| Сотрудник фермы, регистрирующий результаты осмотров и доения | Единообразно вносить наблюдения, просматривать предупреждения и фиксировать последующие действия | `operator` |
+| Администратор системы фермы | Управлять пользователями, животными и настройками демонстрации | `admin` |
 
-Only `admin` and `operator` are application roles in the MVP. A business stakeholder is not automatically a new software role.
+В MVP предусмотрены только роли приложения `admin` и `operator`. Наличие заинтересованной стороны в бизнес-процессе само по себе не означает появления новой программной роли.
 
-## 3. Process outline (to validate with a farm representative)
+## 3. Описание процесса (требует проверки с представителем фермы)
 
-**AS-IS hypothesis:** staff collect observations and milking/laboratory results in separate steps; suspicious changes may be noticed during periodic checks; a veterinarian reviews the animal and records a conclusion. The actual EcoNiva workflow, frequencies, IT systems and delay to examination **have not been verified**.
+**Гипотеза AS-IS (текущий процесс):** сотрудники собирают наблюдения, результаты доения и лабораторных исследований на отдельных этапах; подозрительные изменения могут выявляться при периодических проверках; ветеринар осматривает животное и фиксирует заключение. Реальный процесс работы «ЭкоНивы», периодичность процедур, используемые ИТ-системы и время до осмотра **не подтверждены**.
 
-**TO-BE (MVP demonstration):** simulated/replayed sensor events and manually entered observations appear in one cow profile -> an anomaly is flagged when sufficient supported evidence exists -> an operator reviews measurements and timestamps -> an operator acknowledges the alert and arranges follow-up outside the system -> veterinary findings, if available, are recorded manually. The alert itself is **not** a confirmed disease case.
+**TO-BE (демонстрация MVP):** синтетические или воспроизводимые события датчиков и ручные наблюдения отображаются в единой карточке коровы → при наличии достаточных данных поддерживаемых типов отмечается аномалия → оператор изучает измерения и временные метки → оператор подтверждает предупреждение и организует дальнейшие действия вне системы → ветеринарные заключения, если они доступны, вносятся вручную. Само предупреждение **не является** подтверждённым случаем заболевания.
 
-**Intended production benefit to test later:** shorter time between an abnormal pattern and a human assessment; fewer preventable losses if appropriate interventions follow. A real-farm pilot and clinical reference data are required to verify this effect.
+**Предполагаемый производственный эффект, подлежащий дальнейшей проверке:** сокращение времени между появлением аномальных показателей и оценкой специалистом; уменьшение предотвратимых потерь при последующем принятии соответствующих мер. Для подтверждения эффекта необходимы пилотное внедрение на реальной ферме и эталонные клинические данные.
 
-## 4. Objectives and success measures
+## 4. Цели и показатели успешности
 
-**MVP SMART objective (technical/business-process validation):** by completion of milestone **M7**, demonstrate on the baseline simulation of **200 cows** that an authorized operator can view current/history data, enter manual records, review an anomaly warning and acknowledge/resolve it; complete the existing acceptance checks and report observed load-test measurements. The **1,000-cow** scenario is extended testing, not a production guarantee.
+**SMART-цель MVP (проверка технической реализации и бизнес-процесса):** к завершению этапа **M7** продемонстрировать на базовой симуляции **200 коров**, что авторизованный оператор может просматривать текущие и исторические данные, вносить ручные записи, изучать предупреждения об аномалиях, подтверждать и закрывать их; выполнить существующие приёмочные проверки и представить измеренные результаты нагрузочных испытаний. Сценарий на **1 000 коров** относится к расширенному тестированию, а не к гарантии производственной эксплуатации.
 
-**Long-term business hypothesis (not an MVP acceptance promise):** within **12 months after a real-farm deployment**, aim to reduce *veterinarian-confirmed mastitis incidence* by **25% relative to an agreed baseline**, measured as cases per 100 lactating cows per year, while tracking alert workload and examination timeliness. The target, baseline, timeframe and causal attribution require agreement with the farm and evidence from a pilot.
+**Долгосрочная бизнес-гипотеза (не обязательство при приёмке MVP):** в течение **12 месяцев после внедрения на реальной ферме** стремиться снизить *заболеваемость маститом, подтверждённым ветеринаром*, на **25% относительно согласованного базового уровня**, измеряемого числом случаев на 100 лактирующих коров в год, одновременно отслеживая нагрузку от предупреждений и своевременность осмотров. Цель, базовый уровень, сроки и причинно-следственная связь требуют согласования с фермой и подтверждения результатами пилотного внедрения.
 
-**Indicative KPIs:**
-- Operational (MVP-observable): time from event receipt to alert creation; time from alert creation to acknowledgment; share of stale/missing readings; number of alerts and repeated alerts per cow; percentage of alerts with a recorded operator action.
-- Clinical/business (not measurable with synthetic MVP data): confirmed mastitis cases per 100 lactating cows/year; milk lost or discarded; treatment and extra labor cost; premature culling; cost per cow monitored; annual net savings.
+**Ориентировочные KPI:**
+- Операционные (наблюдаемые в MVP): время от получения события до создания предупреждения; время от создания предупреждения до его подтверждения; доля устаревших и отсутствующих показаний; количество предупреждений и повторных предупреждений на корову; доля предупреждений с зарегистрированным действием оператора.
+- Клинические и экономические (не измеряются на синтетических данных MVP): подтверждённые случаи мастита на 100 лактирующих коров в год; недополученное или выбракованное молоко; затраты на лечение и дополнительный труд; преждевременная выбраковка животных; стоимость мониторинга одной коровы; годовая чистая экономия.
 
-Do **not** treat an ML `anomaly` label or model score as a disease diagnosis or clinical risk probability.
+Не следует интерпретировать метку ML `anomaly` или оценку модели как диагноз заболевания либо вероятность клинического риска.
 
-## 5. Functional requirements
+## 5. Функциональные требования
 
-| ID | Requirement | Priority / scope |
+| ID | Требование | Приоритет / область применения |
 |---|---|---|
-| BA-FR-01 | An authorized user can view current readings, data freshness and recorded source for cows in their permitted farm scope. | Must / MVP |
-| BA-FR-02 | An operator can open an individual cow profile with historical readings and available manual observations. | Must / MVP |
-| BA-FR-03 | An operator can add and correct milking, visual-inspection, laboratory, body-condition/hoof and veterinary-examination records, with timestamps and audit trail. | Must / MVP |
-| BA-FR-04 | The system presents `anomaly`, `no_anomaly` or `insufficient_data` on supported features, creates/deduplicates actionable alerts and allows operators to acknowledge/resolve them. | Must / MVP |
-| BA-FR-05 | The herd monitor supports sorting, filtering and pagination; available analytics summarize measurements/alerts without mislabeling anomalies as clinical disease cases. | Must / MVP |
-| BA-FR-06 | Only admins may manage users, animal records and simulations; operators have only the permitted monitoring/manual-entry/alert actions. | Must / MVP |
-| BA-FR-07 | Admins can run and control synthetic generation demonstrations. Actual hardware ingestion and verified monitoring of 3,500 cows are **out of MVP scope**. | Must / MVP boundary |
+| BA-FR-01 | Авторизованный пользователь может просматривать текущие показания, актуальность и зарегистрированный источник данных по коровам в пределах доступных ему ферм. | Обязательно / MVP |
+| BA-FR-02 | Оператор может открыть индивидуальную карточку коровы с историей показаний и доступными ручными наблюдениями. | Обязательно / MVP |
+| BA-FR-03 | Оператор может добавлять и исправлять записи доения, визуальных осмотров, лабораторных исследований, оценки упитанности/состояния копыт и ветеринарных осмотров с временными метками и журналом изменений. | Обязательно / MVP |
+| BA-FR-04 | Система отображает `anomaly`, `no_anomaly` или `insufficient_data` по поддерживаемым признакам, создаёт предупреждения, требующие действий, исключает их дублирование и позволяет операторам подтверждать и закрывать их. | Обязательно / MVP |
+| BA-FR-05 | Монитор стада поддерживает сортировку, фильтрацию и постраничный вывод; доступная аналитика обобщает измерения и предупреждения, не выдавая аномалии за клинические случаи заболеваний. | Обязательно / MVP |
+| BA-FR-06 | Только администраторы могут управлять пользователями, записями о животных и симуляциями; операторам доступны только разрешённые действия мониторинга, ручного ввода и работы с предупреждениями. | Обязательно / MVP |
+| BA-FR-07 | Администраторы могут запускать демонстрации синтетической генерации и управлять ими. Приём данных от реального оборудования и подтверждённый мониторинг 3 500 коров **выходят за рамки MVP**. | Обязательно / границы MVP |
 
-These requirements restate or organize the already planned behavior; implementation details remain in `architecture.md`, `data-contracts.md`, `ml.md` and the API specification.
+Эти требования повторяют или систематизируют уже запланированное поведение системы; детали реализации определены в `architecture.md`, `data-contracts.md`, `ml.md` и спецификации API.
 
-## 6. Non-functional requirements and constraints
+## 6. Нефункциональные требования и ограничения
 
-| ID | Requirement / constraint | How to check |
+| ID | Требование / ограничение | Способ проверки |
 |---|---|---|
-| BA-NFR-01 | Distinguish synthetic, replay and manually entered data; show event/observation time, source and freshness, without presenting simulated data as medical evidence. | UI/DB acceptance checks |
-| BA-NFR-02 | Enforce `admin`/`operator` permissions and farm scope on server-side APIs and WebSocket; preserve manual correction history. | Negative authorization and audit tests |
-| BA-NFR-03 | Telemetry storage remains operational when ML is unavailable; failed/out-of-order/repeated events do not silently create false success or duplicates. | Failure and recovery scenarios |
-| BA-NFR-04 | Report tested throughput, p95 API latency, WS lag and environment for 200 cows, plus 1,000-cow extended load. No numerical production SLA or 3,500-cow capacity claim before measurements. | Documented load test |
-| BA-NFR-05 | Alerts must clearly communicate uncertainty and unsupported/missing data; users retain responsibility for clinical decisions. | Label and workflow review |
+| BA-NFR-01 | Различать синтетические, воспроизводимые и введённые вручную данные; отображать время события/наблюдения, источник и актуальность, не выдавая симулированные данные за медицинские доказательства. | Приёмочные проверки интерфейса и БД |
+| BA-NFR-02 | Обеспечивать соблюдение прав `admin`/`operator` и границ доступа к фермам на стороне серверного API и WebSocket; сохранять историю исправлений ручных записей. | Негативные тесты авторизации и проверки аудита |
+| BA-NFR-03 | Хранение телеметрии продолжает работать при недоступности ML; ошибки обработки, нарушение порядка и повторная доставка событий не должны приводить к ложному подтверждению успеха или появлению дубликатов без уведомления. | Сценарии сбоев и восстановления |
+| BA-NFR-04 | Представлять измеренную пропускную способность, задержку API на уровне p95, задержку WS и характеристики окружения для 200 коров, а также расширенную нагрузку на 1 000 коров. До проведения измерений не заявлять числовые производственные SLA или производительность на 3 500 коров. | Документированное нагрузочное испытание |
+| BA-NFR-05 | Предупреждения должны явно сообщать о неопределённости, неподдерживаемых или отсутствующих данных; ответственность за клинические решения сохраняется за пользователями. | Проверка обозначений и рабочего процесса |
 
-**Assumptions/limits:** no real sensors connected in MVP; only two access roles; the current ML is anomaly detection, not mastitis diagnosis; commercial value and pricing are unvalidated; historical real-farm baselines have not been provided. Do not make a commitment to the specific bolus type, monitoring cost or payback period without supplier and farm input.
+**Допущения и ограничения:** реальные датчики в MVP не подключены; предусмотрены только две роли доступа; текущий ML предназначен для выявления аномалий, а не диагностики мастита; коммерческая ценность и цены не подтверждены; исторические базовые показатели реальной фермы не предоставлены. Не следует принимать обязательства относительно конкретного типа болюса, стоимости мониторинга или срока окупаемости без информации от поставщиков и фермы.
 
-## 7. Preliminary economic model (variables pending validation)
+## 7. Предварительная экономическая модель (переменные требуют подтверждения)
 
-Use the **3,500-cow reference herd** only for business sizing. Required input values are **not contained in the current project documentation**.
+Использовать **базовое стадо из 3 500 коров** только для оценки масштаба бизнес-сценария. Необходимые исходные значения **отсутствуют в текущей документации проекта**.
 
-| Input | What must be established |
+| Исходный параметр | Что необходимо установить |
 |---|---|
-| Cow cost | Purchase/replacement price per cow (RUB); account for salvage value if modeling culling losses |
-| Population at risk | Number of lactating cows and observation period |
-| Baseline mastitis incidence | Veterinarian-confirmed cases per year; define recurrence and counting rules |
-| Loss per mastitis case | Treatment + discarded/reduced milk (using an appropriate economic margin) + extra labor + net culling losses, without double counting |
-| Deployment cost | Sensor/bolus quantity and price, installation, integration, software, training, maintenance, replacement and support |
+| Стоимость коровы | Цена покупки/замены одной коровы (руб.); учитывать остаточную стоимость при моделировании потерь от выбраковки |
+| Популяция под риском | Количество лактирующих коров и период наблюдения |
+| Базовая заболеваемость маститом | Число подтверждённых ветеринаром случаев в год; определить правила учёта повторных случаев |
+| Потери на один случай мастита | Лечение + выбракованное или недополученное молоко (с использованием соответствующей экономической маржи) + дополнительные трудозатраты + чистые потери от выбраковки животных, без двойного учёта |
+| Стоимость внедрения | Количество и цена датчиков/болюсов, установка, интеграция, ПО, обучение, обслуживание, замена и поддержка |
 
-**Scenario formulas:**
-- Baseline annual cases = annual cases in farm records (or lactating-cow count × validated incidence per cow-year).
-- *Hypothetically prevented* cases at the target = baseline annual cases × **0.25**; this is a scenario assumption, not an achieved result.
-- Potential annual gross savings = prevented cases × non-overlapping loss per case + independently substantiated additional benefits.
-- Net annual savings = gross savings − annual operating costs.
-- Simple payback (years) = initial implementation cost ÷ net annual savings, **only if net annual savings > 0**.
+**Формулы сценария:**
+- Базовое годовое число случаев = число случаев за год по записям фермы (или количество лактирующих коров × подтверждённая заболеваемость на корову в год).
+- Число *гипотетически предотвращённых* случаев при достижении цели = базовое годовое число случаев × **0,25**; это допущение сценария, а не достигнутый результат.
+- Потенциальная годовая валовая экономия = число предотвращённых случаев × потери на один случай без двойного учёта + независимо обоснованные дополнительные выгоды.
+- Годовая чистая экономия = валовая экономия − годовые эксплуатационные расходы.
+- Простой срок окупаемости (лет) = первоначальные затраты на внедрение ÷ годовая чистая экономия, **только если годовая чистая экономия > 0**.
 
-Prepare conservative/base/optimistic scenarios once sources and cost assumptions are available. No monetary estimate or ROI claim is made in this draft.
+После получения источников и допущений о затратах необходимо подготовить консервативный, базовый и оптимистичный сценарии. В настоящем черновике не приводятся денежные оценки и не заявляется рентабельность инвестиций (ROI).
 
-## 8. Boluses and other sensors — decision to research, not an MVP commitment
+## 8. Болюсы и другие датчики — предмет исследования, а не обязательство MVP
 
-A rumen bolus is one possible data source for some physiological measurements. Before selecting it, compare boluses, collars/ear tags and existing farm systems against: available **actual** metrics and sampling frequency; animal welfare/installation requirements; purchase and replacement cost; data access/API; battery/service life; farm connectivity; and ability to support the specific operational use case. Do not assume one device measures all metrics listed in `data-contracts.md`.
+Рубцовый болюс является одним из возможных источников некоторых физиологических измерений. Перед выбором необходимо сравнить болюсы, ошейники/ушные метки и существующие системы фермы по следующим критериям: **фактически** доступные показатели и частота измерений; требования к благополучию животных и установке; стоимость покупки и замены; доступ к данным/API; срок работы батареи и службы оборудования; связь на ферме; возможность поддержки конкретного рабочего сценария. Не следует предполагать, что одно устройство измеряет все показатели из `data-contracts.md`.
 
-**MVP decision:** sensor telemetry remains simulated or replayed. Hardware selection and integration are a possible later pilot decision, requiring technical and veterinary input.
+**Решение для MVP:** телеметрия датчиков остаётся синтетической или воспроизводится из записей. Выбор и интеграция оборудования могут стать предметом последующего пилотного внедрения с участием технических и ветеринарных специалистов.
 
-## 9. Open business-analysis questions
+## 9. Открытые вопросы бизнес-анализа
 
-1. Is the 3,500-cow figure total cattle, adult cows or lactating cows? Which farm/site and period does it describe?
-2. What are the farm's documented mastitis incidence, loss categories, vet workflow and response times?
-3. What are the cow-replacement cost and economic value of milk lost/discarded, with sources and dates?
-4. What sensor data and systems already exist; who pays for devices, installation and ongoing support?
-5. What real-farm pilot, comparison period/group and clinical source of truth would be acceptable to test the 25% hypothesis?
+1. Число 3 500 обозначает всё поголовье КРС, взрослых коров или лактирующих коров? К какой ферме/площадке и периоду относится этот показатель?
+2. Каковы документированные показатели заболеваемости маститом, категории потерь, порядок ветеринарных процедур и время реагирования на ферме?
+3. Каковы стоимость замены коровы и экономическая ценность недополученного/выбракованного молока с указанием источников и дат?
+4. Какие данные датчиков и системы уже существуют; кто оплачивает устройства, установку и дальнейшую поддержку?
+5. Какое пилотное внедрение на реальной ферме, период/группа сравнения и источник достоверных клинических данных приемлемы для проверки гипотезы о снижении на 25%?
 
-These are validation questions, **not blockers to the simulated MVP**.
+Это вопросы, требующие подтверждения, **а не препятствия для реализации MVP на синтетических данных**.
