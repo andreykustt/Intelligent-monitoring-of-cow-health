@@ -1,15 +1,15 @@
-# Implementation roadmap (one milestone per agent session)
+# План реализации (один этап на сессию ИИ-агента)
 
-| Milestone | Deliverable | Exit check |
+| Этап | Результат | Критерий завершения |
 |---|---|---|
-| M0 | Confirm contracts, metrics, two roles and product boundaries | docs aligned; no ambiguous units |
-| M1 | Repo + Compose + Postgres migrations + RabbitMQ + Nginx + React/Go skeleton | stack starts; readiness checks; API returns auth identity |
-| M2 | Simulator + ingest + RabbitMQ + worker + storage | 200 cows generate; readings saved idempotently |
-| M3 | REST snapshots/history + WebSocket + React monitor | live table updates; filter/sort server-side; reconnect resync |
-| M4 | Manual forms, audit, cow profile | milking/lab/inspection saved and visible in timeline |
-| M5 | ML offline training + API + analyzer + alerts | anomalous pattern generates alert; ML outage doesn't stop ingest |
-| M6 | Analytics, RBAC, simulation admin console | correct role gating, charts with server aggregation |
-| M7 | Integration, load tests, user documentation, demo | acceptance scenarios pass and limits documented |
+| M0 | Согласование контрактов, метрик, двух ролей и границ продукта | Документация согласована; единицы измерения однозначны |
+| M1 | Репозиторий + Compose + миграции PostgreSQL + RabbitMQ + Nginx + каркас React/Go | Стек запускается; проверки готовности; API возвращает сведения об авторизованном пользователе |
+| M2 | Симулятор + приём телеметрии + RabbitMQ + обработчик + хранилище | Генерируются данные 200 коров; показания сохраняются идемпотентно |
+| M3 | REST-снимки и история + WebSocket + монитор на React | Таблица обновляется в реальном времени; фильтрация и сортировка на сервере; повторная синхронизация после переподключения |
+| M4 | Формы ручного ввода, аудит, карточка коровы | Записи доения, лабораторных исследований и осмотров сохраняются и отображаются в хронологии |
+| M5 | Офлайн-обучение ML + API + анализатор + предупреждения | Аномальная закономерность вызывает предупреждение; недоступность ML не останавливает приём телеметрии |
+| M6 | Аналитика, RBAC (ролевое управление доступом), административная консоль симуляции | Корректное разграничение доступа по ролям, графики с серверной агрегацией |
+| M7 | Интеграция, нагрузочные испытания, пользовательская документация, демонстрация | Приёмочные сценарии успешно пройдены, ограничения задокументированы |
 
 ## Актуальные доработки MVP
 
@@ -25,13 +25,13 @@
 
 - [x] **Проверить резервное копирование и восстановление PostgreSQL — тестирование.** На отдельном стенде выполнить процедуры из [руководства по эксплуатации](operations.md). Убедиться, что восстановленные данные доступны для чтения, и проверить откат миграций по инструкции.
 
-## Work split
-- Backend: Go API, auth, manual records, SQL; IoT: simulator/ingest; ML: datasets/model/Python; DevOps: Compose/RabbitMQ/Nginx/CI; BI: analytics/dashboard specs and implementation support; R&D: metric definitions, research, UX and acceptance tests.
-- Nominate one accountable React implementer; do not assume BI analyst alone can deliver a full frontend.
+## Распределение работ
+- Backend: Go API, авторизация, ручные записи, SQL; IoT: симулятор и приём телеметрии; ML: наборы данных, модель, Python; DevOps: Compose, RabbitMQ, Nginx, CI; BI: спецификации аналитики и дашборда, поддержка реализации; R&D: определения метрик, исследования, UX и приёмочные испытания.
+- Назначить одного ответственного за реализацию на React; не предполагать, что BI-аналитик самостоятельно реализует весь frontend.
 
-## Agent session workflow
-1. Pick ONE milestone and ONE bounded task.
-2. Read root AGENTS, relevant local AGENTS, and ONLY the contract docs required.
-3. Write a brief file-change plan, implement, run affected checks.
-4. Report what was built, changed contracts, tests and blockers in the completion summary.
-5. Start a new agent session for another bounded task; keep instructions stable during a session.
+## Порядок работы в сессии ИИ-агента
+1. Выбрать ОДИН этап и ОДНУ задачу с чёткими границами.
+2. Прочитать корневой AGENTS, соответствующие локальные AGENTS и ТОЛЬКО необходимые документы по контрактам.
+3. Составить краткий план изменения файлов, реализовать изменения и выполнить затронутые проверки.
+4. В итоговом отчёте указать, что реализовано, какие контракты изменены, какие проверки выполнены и какие препятствия возникли.
+5. Начать новую сессию агента для следующей ограниченной задачи; не менять инструкции в ходе одной сессии.
