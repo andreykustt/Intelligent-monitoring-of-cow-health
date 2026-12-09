@@ -60,18 +60,53 @@ Worker ACK выполняется после commit. Некорректные/н
 
 ## Миграции и резервная копия
 
-Один migration runner и PostgreSQL advisory lock. API не меняет схему при запуске. Новые миграции применять перед сервисами. Down SQL — операторский откат схемы; начальная down-миграция удаляет данные и требует резервной копии. Автоматический rollback не выполняется.
+Migration runner применяет `*.up.sql` под advisory lock и записывает их имена в `schema_migrations`. API не меняет схему при запуске. Применённые миграции сохраняйте в исходном виде, изменения оформляйте отдельной миграцией.
 
-Резервная копия (из корня, credentials берутся внутри контейнера):
+### Резервная копия и восстановление
+
+Выполняйте из корня репозитория в POSIX-совместимой оболочке. Учётные данные берутся внутри контейнера. Создайте архив исходной БД, затем новую БД из `template0`. Если создание БД завершилось ошибкой, остановитесь до восстановления. Выберите новое свободное имя, если `cowhealth_restore` уже занято.
 
 ```sh
+set -e
+umask 077
 docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > backup.dump
+docker compose exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" --template=template0 cowhealth_restore'
+docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d cowhealth_restore --no-owner --single-transaction' < backup.dump
 ```
 
-Восстановление сначала проверять на отдельной БД:
+Перед использованием восстановленной БД сверяйте прикладные данные и связи запросами. Храните архив с ограниченным доступом и вне Git. Retention и автоматическое удаление истории не включены.
+
+### Проверка отката миграций
+
+На одноразовом стенде создайте вторую чистую БД `cowhealth_rollback` и восстановите в неё тот же архив. Прикладные сервисы должны оставаться подключёнными к исходной БД. Сначала запросите список `schema_migrations` на копии. Откатывайте только последнюю применённую миграцию. Например, если последняя миграция — `003_prediction_herd_evidence.up.sql`:
 
 ```sh
-docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner' < backup.dump
+set -e
+docker compose exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" --template=template0 cowhealth_rollback'
+docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d cowhealth_rollback --no-owner --single-transaction' < backup.dump
+docker compose exec -T postgres sh -c 'psql -X -U "$POSTGRES_USER" -d cowhealth_rollback -v ON_ERROR_STOP=1 -c "SELECT name FROM schema_migrations ORDER BY name;"'
+docker compose exec -T postgres sh -c '
+  test "$POSTGRES_DB" != cowhealth_rollback || exit 1
+  psql -X -U "$POSTGRES_USER" -d cowhealth_rollback -v ON_ERROR_STOP=1 --single-transaction \
+    -c "SELECT pg_advisory_xact_lock(127001)" -f - -c "$1"
+' rollback "DELETE FROM schema_migrations WHERE name = '003_prediction_herd_evidence.up.sql';" \
+  < infrastructure/migrations/003_prediction_herd_evidence.down.sql
 ```
 
-Не коммитьте backup.dump. Retention и автоматическое удаление истории не включены; контролируйте размер volumes. Для миграций существующей инсталляции не редактируйте применённую миграцию — добавляйте новую.
+Down SQL и удаление записи из журнала выполняются в одной транзакции. Для следующего шага сверяйте последнюю запись журнала и меняйте оба имени файлов в команде. Значения удалённых столбцов возвращаются из бэкапа.
+
+| Откат | Ожидаемое состояние копии |
+|---|---|
+| `003` | Удалён `ml_predictions.herd_evidence` вместе с его значениями. Сохраняются `metric_summary`, прогнозы и связанные данные. |
+| `002` | Удалён `ml_predictions.metric_summary` вместе с его значениями. Сохраняются столбцы и данные исходной схемы. |
+| `001` | Удалены все прикладные таблицы и данные. Остаётся пустая служебная таблица `schema_migrations`. |
+
+### Воспроизводимая проверка M7
+
+```sh
+python3 scripts/run_stack_check.py check_pg_recovery
+```
+
+Команда поднимает отдельный Compose-проект со своим портом и томами, загружает синтетические записи и выполняет описанные операции. SQL-проверки сверяют ферму, животное, датчик, симуляцию, телеметрию, ручное наблюдение с двумя ревизиями, прогноз, уведомление и действие оператора. Откаты применяются только к второй копии. После них проверяется читаемость исходной БД и первой копии. Временный архив и стенд удаляются автоматически.
+
+В проверке M7 оба восстановления прошли в изначально пустые БД. Проверенные строки и связи совпали с исходником. Все три отката дали состояния из таблицы выше. Исходная БД и первая копия сохранили контрольные данные после отката `001` во второй копии. Проверка охватывает логический бэкап одной БД; глобальные роли и восстановление на момент времени требуют отдельных испытаний. [Прогон GitHub Actions](https://github.com/andreykustt/Intelligent-monitoring-of-cow-health/actions/runs/48248290169/job/148112123821).
