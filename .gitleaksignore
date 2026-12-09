@@ -1,0 +1,2 @@
+# RFC 6455 example nonce, a public WebSocket handshake value.
+a046ae1ac128fc476e37b987774d8a183baefd8d:scripts/check_stream.py:generic-api-key:10

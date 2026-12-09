@@ -46,6 +46,7 @@ htmlcov/
 playwright-report/
 playwright/.cache/
 test-results/
+/security-reports/
 
 # Обученные модели и локальные наборы данных
 *.joblib
