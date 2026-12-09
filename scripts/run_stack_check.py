@@ -36,6 +36,15 @@ def run(check, arguments):
             'docker', 'compose', '--file', str(ROOT / 'compose.yaml'),
             '--env-file', str(env_file), '--project-name', project,
         ]
+        if check == 'load_check':
+            override = Path(directory) / 'compose.load.yml'
+            override.write_text(
+                'services:\n  postgres:\n'
+                '    command: ["postgres", "-c", "track_commit_timestamp=on"]\n',
+                encoding='utf-8',
+            )
+            compose.extend(['--file', str(override)])
+            options['env']['COWHEALTH_COMPOSE_OVERRIDE'] = str(override)
         subprocess.run([*compose, 'config', '-q'], check=True, **options)
         try:
             subprocess.run(
