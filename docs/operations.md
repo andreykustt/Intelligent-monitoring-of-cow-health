@@ -81,8 +81,12 @@ docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d cowheal
 На одноразовом стенде создайте вторую чистую БД `cowhealth_rollback` и восстановите в неё тот же архив. Прикладные сервисы должны оставаться подключёнными к исходной БД. Сначала запросите список `schema_migrations` на копии. Откатывайте только последнюю применённую миграцию. Например, если последняя миграция — `003_prediction_herd_evidence.up.sql`:
 
 ```sh
+set -e
+docker compose exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" --template=template0 cowhealth_rollback'
+docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d cowhealth_rollback --no-owner --single-transaction' < backup.dump
 docker compose exec -T postgres sh -c 'psql -X -U "$POSTGRES_USER" -d cowhealth_rollback -v ON_ERROR_STOP=1 -c "SELECT name FROM schema_migrations ORDER BY name;"'
 docker compose exec -T postgres sh -c '
+  test "$POSTGRES_DB" != cowhealth_rollback || exit 1
   psql -X -U "$POSTGRES_USER" -d cowhealth_rollback -v ON_ERROR_STOP=1 --single-transaction \
     -c "SELECT pg_advisory_xact_lock(127001)" -f - -c "$1"
 ' rollback "DELETE FROM schema_migrations WHERE name = '003_prediction_herd_evidence.up.sql';" \
@@ -104,3 +108,5 @@ python3 scripts/run_stack_check.py check_pg_recovery
 ```
 
 Команда поднимает отдельный Compose-проект со своим портом и томами, загружает синтетические записи и выполняет описанные операции. SQL-проверки сверяют ферму, животное, датчик, симуляцию, телеметрию, ручное наблюдение с двумя ревизиями, прогноз, уведомление и действие оператора. Откаты применяются только к второй копии. После них проверяется читаемость исходной БД и первой копии. Временный архив и стенд удаляются автоматически.
+
+В проверке M7 оба восстановления прошли в изначально пустые БД. Проверенные строки и связи совпали с исходником. Все три отката дали состояния из таблицы выше. Исходная БД и первая копия сохранили контрольные данные после отката `001` во второй копии. Проверка охватывает логический бэкап одной БД; глобальные роли и восстановление на момент времени требуют отдельных испытаний. [Прогон GitHub Actions](https://github.com/andreykustt/Intelligent-monitoring-of-cow-health/actions/runs/48248290169/job/148112123821).
