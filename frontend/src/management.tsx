@@ -285,7 +285,6 @@ const defaultConfig: SimConfig = {
   ),
   duration_seconds: 7200,
   mode: "synthetic",
-  playback_speed: 1,
   scenario: "normal",
   seed: 42,
 };
@@ -307,7 +306,7 @@ export function SimulationsPage({ farm, readings, connected }: {
   );
   const formRef = useRef<HTMLDivElement>(null);
   const [interval, setIntervalValue] = useState(5000);
-  const [mode, setMode] = useState("synthetic");
+  const [seed, setSeed] = useState(defaultConfig.seed);
   const client = useQueryClient();
   const q = useQuery({
     queryKey: ["simulations", farm, page],
@@ -379,7 +378,7 @@ export function SimulationsPage({ farm, readings, connected }: {
           onClick={() => {
             setCreating(true);
             setEdit(undefined);
-            setMode("synthetic");
+            setSeed(crypto.getRandomValues(new Uint32Array(1))[0]);
             setIntervalValue(5000);
             setError(undefined);
           }}
@@ -406,7 +405,6 @@ export function SimulationsPage({ farm, readings, connected }: {
                     scenario: String(
                       f.get("scenario"),
                     ) as SimConfig["scenario"],
-                    mode: mode as SimConfig["mode"],
                     seed: Number(f.get("seed")),
                     metrics_enabled: f.getAll("metrics").map(String),
                     interval_ms_by_metric: Object.fromEntries(
@@ -417,11 +415,6 @@ export function SimulationsPage({ farm, readings, connected }: {
                           Number(f.get("interval_" + m)),
                         ]),
                     ),
-                    playback_speed: Number(f.get("speed") || 1),
-                    replay:
-                      mode === "replay"
-                        ? JSON.parse(String(f.get("replay")))
-                        : undefined,
                   };
                   await api(
                     edit ? `/simulations/${edit.id}/config` : "/simulations",
@@ -466,23 +459,12 @@ export function SimulationsPage({ farm, readings, connected }: {
                   Сценарий
                   <select
                     name="scenario"
-                    defaultValue={edit?.config.scenario || "normal"}
+                    defaultValue={edit?.config.scenario === "anomaly" ? "anomaly" : "normal"}
                   >
                     <option value="normal">Обычные колебания</option>
                     <option value="anomaly">Устойчивые отклонения</option>
-                    <option value="missing">Пропуски показателей</option>
                   </select>
-                </label>
-                <label>
-                  Режим
-                  <select
-                    value={mode}
-                    disabled={!!edit}
-                    onChange={(e) => setMode(e.target.value)}
-                  >
-                    <option value="synthetic">Генерация</option>
-                    <option value="replay">Повтор истории</option>
-                  </select>
+                  <small>При устойчивых отклонениях группа животных меняется каждый час активной симуляции.</small>
                 </label>
               </div>
               <details className="advanced-settings">
@@ -495,14 +477,14 @@ export function SimulationsPage({ farm, readings, connected }: {
                     <input
                       type="number"
                       name="seed"
-                      defaultValue={edit?.config.seed ?? 42}
+                      defaultValue={edit?.config.seed ?? seed}
                       readOnly={!!edit}
                       aria-describedby="simulation-seed-help"
                     />
                     <small id="simulation-seed-help">
                       Задаёт последовательность случайных значений при создании запуска.
                       При одинаковых настройках используйте то же число для повторения последовательности или другое целое число для её смены.
-                      По умолчанию 42. У действующего запуска число фиксировано. При повторе истории оно не используется.
+                      Для нового запуска число выбирается случайно. У действующего запуска число фиксировано.
                     </small>
                   </label>
                   <label>
@@ -551,29 +533,6 @@ export function SimulationsPage({ farm, readings, connected }: {
                   ))}
                 </div>
               </details>
-              {mode === "replay" && (
-                <>
-                  <label>
-                    Скорость воспроизведения
-                    <input
-                      name="speed"
-                      type="number"
-                      min={0.01}
-                      max={100}
-                      step="any"
-                      defaultValue={1}
-                    />
-                  </label>
-                  <label>
-                    Записи JSON (до 1000)
-                    <textarea
-                      name="replay"
-                      required
-                      placeholder='[{"cow_id":"COW-001","metric_type":"body_temperature_c","value":38.6,"recorded_at":"2026-11-11T10:00:00Z"}]'
-                    />
-                  </label>
-                </>
-              )}
               <ErrorBox error={error} />
               <div className="actions">
                 <button className="primary" disabled={busy}>
@@ -665,7 +624,6 @@ export function SimulationsPage({ farm, readings, connected }: {
                         setEdit(s);
                         setCreating(false);
                         setError(undefined);
-                        setMode(s.config.mode);
                         setIntervalValue(5000);
                         formRef.current?.scrollIntoView({ block: "start" });
                       }}

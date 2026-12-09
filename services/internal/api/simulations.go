@@ -113,8 +113,8 @@ func (s *Server) simulationAction(w http.ResponseWriter, r *http.Request) {
 		}
 		var old platform.SimConfig
 		_ = json.Unmarshal(config, &old)
-		if c.CowCount != old.CowCount || c.Mode != old.Mode {
-			platform.Error(w, 422, "VALIDATION_ERROR", "Число животных и режим меняются только при новом запуске")
+		if c.CowCount != old.CowCount || c.Seed != old.Seed {
+			platform.Error(w, 422, "VALIDATION_ERROR", "Число животных и seed меняются только при новом запуске")
 			return
 		}
 		config, _ = json.Marshal(c)

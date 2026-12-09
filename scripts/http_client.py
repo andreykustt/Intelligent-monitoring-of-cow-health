@@ -4,6 +4,7 @@ import tempfile
 import json
 import os
 import time
+from uuid import uuid4
 from pathlib import Path
 
 from init_env import ROOT
@@ -32,6 +33,22 @@ def wait_for_simulation(client, simulation_id, state, timeout=30):
         if actual in {'stopped', 'failed', 'completed'} or time.monotonic() >= deadline:
             raise RuntimeError(f'Simulation {simulation_id}: expected {state}, got {actual}')
         time.sleep(0.5)
+
+
+def publish_history(simulation_id, records):
+    """Send historical test readings through the private ingest endpoint."""
+    payloads = []
+    for record in records:
+        sensor = record['cow_id'] + ':' + record['metric_type']
+        payloads.append(json.dumps({
+            **record, 'schema_version': 1, 'event_id': str(uuid4()),
+            'simulation_id': simulation_id, 'sensor_id': sensor, 'source': 'replay',
+        }))
+    command = """while IFS= read -r payload; do
+        wget -q -O /dev/null --header="Content-Type: application/json" --header="Authorization: Bearer $INTERNAL_TOKEN" --post-data="$payload" http://localhost:8080/internal/v1/telemetry || exit 1
+    done"""
+    subprocess.run(compose_args('exec', '-T', 'ingest-service', 'sh', '-c', command),
+                   input='\n'.join(payloads) + '\n', text=True, check=True, timeout=120)
 
 
 class Client:

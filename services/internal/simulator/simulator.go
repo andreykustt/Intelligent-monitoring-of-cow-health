@@ -10,7 +10,6 @@ import (
 	"math"
 	"math/rand"
 	"net/http"
-	"sort"
 	"time"
 )
 
@@ -26,7 +25,9 @@ type run struct {
 	Values          map[string]float64
 	RNG             *rand.Rand
 	Sent, Retries   int
-	ReplayIndex     int
+	AnomalyRNG      *rand.Rand
+	AnomalyCows     map[string]bool
+	AnomalyHour     int
 }
 
 func (a *run) elapsed(now time.Time) time.Duration {
@@ -64,9 +65,14 @@ func Run(ctx context.Context, db *pgxpool.Pool) {
 				}
 			}
 			if a.Version != v {
-				_ = json.Unmarshal(raw, &a.Config)
+				if err := json.Unmarshal(raw, &a.Config); err != nil || a.Config.Validate() != nil {
+					a.State = "failed"
+					a.Version = v
+					continue
+				}
 				if a.RNG == nil {
 					a.RNG = rand.New(rand.NewSource(a.Config.Seed))
+					a.AnomalyRNG = rand.New(rand.NewSource(a.Config.Seed))
 				}
 				a.Version = v
 				var action string
@@ -102,7 +108,6 @@ func Run(ctx context.Context, db *pgxpool.Pool) {
 						cr.Close()
 					}
 				}
-				sort.SliceStable(a.Config.Replay, func(i, j int) bool { return a.Config.Replay[i].Recorded.Before(a.Config.Replay[j].Recorded) })
 			}
 		}
 		rows.Close()
@@ -110,8 +115,6 @@ func Run(ctx context.Context, db *pgxpool.Pool) {
 			if a.State == "running" {
 				if a.elapsed(time.Now()) >= time.Duration(a.Config.Duration)*time.Second {
 					a.State = "completed"
-				} else if a.Config.Mode == "replay" {
-					replay(ctx, a, client)
 				} else {
 					generate(ctx, a, client)
 				}
@@ -138,25 +141,46 @@ func nextSyntheticValue(previous, target, band, noise float64) float64 {
 	return math.Max(0, previous+step)
 }
 
+// anomalyGroup excludes the preceding group whenever there are other cows.
+func (a *run) anomalyGroup(elapsed time.Duration) map[string]bool {
+	if a.Config.Scenario != "anomaly" || len(a.Cows) == 0 {
+		return nil
+	}
+	hour := int(elapsed / time.Hour)
+	if a.AnomalyCows == nil || a.AnomalyHour != hour {
+		candidates := make([]string, 0, len(a.Cows))
+		for _, cow := range a.Cows {
+			if !a.AnomalyCows[cow] || len(a.Cows) == 1 {
+				candidates = append(candidates, cow)
+			}
+		}
+		count := (len(a.Cows) + 9) / 10
+		a.AnomalyCows = make(map[string]bool, count)
+		for _, i := range a.AnomalyRNG.Perm(len(candidates))[:count] {
+			a.AnomalyCows[candidates[i]] = true
+		}
+		a.AnomalyHour = hour
+	}
+	return a.AnomalyCows
+}
+
 func generate(ctx context.Context, a *run, client *http.Client) {
 	base := map[string]float64{"body_temperature_c": 38.6, "heart_rate_bpm": 65, "respiratory_rate_bpm": 25, "activity_index": 0.5, "steps_per_min": 12, "rumen_ph": 6.4, "rumination_min_1h": 25, "feed_intake_kg_1h": 2, "water_intake_l_1h": 4}
 	if a.Values == nil {
 		a.Values = make(map[string]float64)
 	}
+	anomalies := a.anomalyGroup(a.elapsed(time.Now()))
 	for _, m := range a.Config.Metrics {
 		if time.Since(a.Last[m]) < time.Duration(a.Config.Intervals[m])*time.Millisecond {
 			continue
 		}
 		a.Last[m] = time.Now()
-		for i, cow := range a.Cows {
+		for _, cow := range a.Cows {
 			if ctx.Err() != nil {
 				return
 			}
-			if a.Config.Scenario == "missing" && i%5 == 0 {
-				continue
-			}
 			target := base[m]
-			if a.Config.Scenario == "anomaly" && i%10 == 0 {
+			if anomalies[cow] {
 				switch m {
 				case "body_temperature_c":
 					target += 2
@@ -184,32 +208,6 @@ func generate(ctx context.Context, a *run, client *http.Client) {
 			}
 		}
 	}
-}
-func replay(ctx context.Context, a *run, client *http.Client) {
-	for a.ReplayIndex < len(a.Config.Replay) {
-		r := a.Config.Replay[a.ReplayIndex]
-		elapsed := a.elapsed(time.Now()).Seconds()
-		if elapsed >= float64(a.Config.Duration) || elapsed < r.Recorded.Sub(a.Config.Replay[0].Recorded).Seconds()/a.Config.Speed {
-			return
-		}
-		valid := false
-		for _, c := range a.Cows {
-			if c == r.CowID {
-				valid = true
-			}
-		}
-		if !valid {
-			a.State = "failed"
-			return
-		}
-		e := telemetry.Event{Version: 1, ID: platform.ID(), Simulation: a.ID, Cow: r.CowID, Sensor: r.CowID + ":" + r.Metric, Recorded: r.Recorded, Metric: r.Metric, Value: r.Value, Source: "replay"}
-		if !send(ctx, a, e, client) {
-			a.State = "failed"
-			return
-		}
-		a.ReplayIndex++
-	}
-	a.State = "completed"
 }
 func send(ctx context.Context, a *run, e telemetry.Event, client *http.Client) bool {
 	b, _ := json.Marshal(e)

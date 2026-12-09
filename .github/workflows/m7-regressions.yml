@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [replay, ml-recovery, ws]
+        case: [pause, ml-recovery, ws]
     steps:
       - uses: actions/checkout@v4
       - if: matrix.case == 'ws'

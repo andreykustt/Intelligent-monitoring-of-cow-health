@@ -2,7 +2,7 @@
 
 ## Components
 - React SPA -> Nginx -> Go `api-service` (REST, session auth, role checks, WebSocket).
-- Go `sensor-simulator` emits synthetic or timestamp-preserving replay telemetry at configurable rates.
+- Go `sensor-simulator` generates synthetic telemetry at configurable rates.
 - Go `ingest-service` validates incoming events and publishes to RabbitMQ with confirms.
 - Go `data-worker` consumes telemetry, stores historical and latest measurements in PostgreSQL, emits committed events through an outbox.
 - Go `ml-analyzer` builds windowed features and invokes Python `ml-service` via FastAPI; saves predictions and creates/deduplicates alerts.

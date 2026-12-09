@@ -51,7 +51,7 @@ Do **not** treat an ML `anomaly` label or model score as a disease diagnosis or 
 | BA-FR-04 | The system presents `anomaly`, `no_anomaly` or `insufficient_data` on supported features, creates/deduplicates actionable alerts and allows operators to acknowledge/resolve them. | Must / MVP |
 | BA-FR-05 | The herd monitor supports sorting, filtering and pagination; available analytics summarize measurements/alerts without mislabeling anomalies as clinical disease cases. | Must / MVP |
 | BA-FR-06 | Only admins may manage users, animal records and simulations; operators have only the permitted monitoring/manual-entry/alert actions. | Must / MVP |
-| BA-FR-07 | Admins can run and control synthetic/replay demonstrations. Actual hardware ingestion and verified monitoring of 3,500 cows are **out of MVP scope**. | Must / MVP boundary |
+| BA-FR-07 | Admins can run and control synthetic generation demonstrations. Actual hardware ingestion and verified monitoring of 3,500 cows are **out of MVP scope**. | Must / MVP boundary |
 
 These requirements restate or organize the already planned behavior; implementation details remain in `architecture.md`, `data-contracts.md`, `ml.md` and the API specification.
 

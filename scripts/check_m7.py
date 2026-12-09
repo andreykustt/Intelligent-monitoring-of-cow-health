@@ -37,15 +37,6 @@ def simulation(admin, **config):
     return str(UUID(admin.call('/simulations', 'POST', {'farm_id': 'demo', 'config': config}, 202)['id']))
 
 
-def replay(admin, records, cow_count, duration, speed):
-    metrics = list(dict.fromkeys(row['metric_type'] for row in records))
-    return simulation(
-        admin, cow_count=cow_count, metrics_enabled=metrics,
-        interval_ms_by_metric=dict.fromkeys(metrics, 5000), duration_seconds=duration,
-        mode='replay', scenario='normal', seed=42, playback_speed=speed, replay=records,
-    )
-
-
 def state(client, sim_id):
     return client.call(f'/simulations/{sim_id}')
 
@@ -54,16 +45,14 @@ def command(client, sim_id, action):
     client.call(f'/simulations/{sim_id}/{action}', 'POST', {}, 202)
 
 
-def replay_pause(admin):
+def generation_pause(admin):
     from http_client import wait_for_simulation
 
-    initial = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=2)
-    records = [
-        {'cow_id': 'COW-001', 'metric_type': 'activity_index', 'value': value,
-         'recorded_at': (initial + timedelta(seconds=offset)).isoformat()}
-        for offset, value in [(0, 0.21), (12, 0.52), (80, 0.89)]
-    ]
-    sim_id = replay(admin, records, 1, duration=22, speed=1)
+    sim_id = simulation(
+        admin, cow_count=1, metrics_enabled=['activity_index'],
+        interval_ms_by_metric={'activity_index': 5000}, duration_seconds=22,
+        mode='synthetic', scenario='normal', seed=42,
+    )
 
     def saved():
         return json.loads(sql(
@@ -72,27 +61,25 @@ def replay_pause(admin):
         ))
 
     wait_for_simulation(admin, sim_id, 'running')
-    until('first replay record', saved, lambda values: values == [0.21])
+    until('first generated reading', saved, lambda values: len(values) >= 1)
     command(admin, sim_id, 'pause')
     paused = wait_for_simulation(admin, sim_id, 'paused')['progress']
-    assert paused['sent'] == 1 and paused['elapsed_seconds'] < 8, paused
+    before = until('all accepted readings saved', saved, lambda values: len(values) == paused['sent'])
     time.sleep(24)  # Longer than the run's entire configured active duration.
     later = state(admin, sim_id)
     assert later['state'] == 'paused' and later['progress'] == paused, later
-    assert saved() == [0.21]
+    assert saved() == before
     command(admin, sim_id, 'resume')
-    resumed = wait_for_simulation(admin, sim_id, 'running')['progress']
-    assert resumed['sent'] == 1 and resumed['elapsed_seconds'] < 12, resumed
-    assert saved() == [0.21], 'Deferred replay record was sent immediately after resume'
-    until('second replay record', saved, lambda values: values == [0.21, 0.52])
+    wait_for_simulation(admin, sim_id, 'running')
     finished = wait_for_simulation(admin, sim_id, 'completed')['progress']
-    assert finished['sent'] == 2 and 22 <= finished['elapsed_seconds'] <= 26, finished
-    assert saved() == [0.21, 0.52], 'Replayed a record twice or reached beyond the active duration'
-    print(f'PASS replay paused at {paused["elapsed_seconds"]}s, completed at {finished["elapsed_seconds"]}s active time; 2/3 records, in order', flush=True)
+    assert finished['sent'] > paused['sent'] and 22 <= finished['elapsed_seconds'] <= 26, finished
+    generated = until('all accepted readings saved', saved, lambda values: len(values) == finished['sent'])
+    assert generated[:len(before)] == before
+    print(f'PASS generation paused at {paused["elapsed_seconds"]}s and completed at {finished["elapsed_seconds"]}s active time', flush=True)
 
 
 def ml_recovery(admin):
-    from http_client import Client, compose_args, wait_for_simulation
+    from http_client import Client, compose_args, publish_history
 
     cows = ['COW-001', 'COW-002']
     end = (datetime.now(timezone.utc) - timedelta(hours=2)).replace(second=0, microsecond=0)
@@ -118,10 +105,14 @@ def ml_recovery(admin):
 
     subprocess.run(compose_args('stop', 'ml-service'), check=True)
     try:
-        sim_id = replay(admin, records, 2, duration=120, speed=100)
-        wait_for_simulation(admin, sim_id, 'completed', timeout=100)
-        until('replay persisted during ML outage',
-              lambda: int(sql(f"SELECT count(*) FROM sensor_measurements WHERE simulation_id = '{sim_id}'")),
+        sim_id = simulation(
+            admin, cow_count=2, metrics_enabled=['activity_index'],
+            interval_ms_by_metric={'activity_index': 5000}, duration_seconds=1,
+            mode='synthetic', scenario='normal', seed=42,
+        )
+        publish_history(sim_id, records)
+        until('historical readings persisted during ML outage',
+              lambda: int(sql(f"SELECT count(*) FROM sensor_measurements WHERE simulation_id = '{sim_id}' AND source = 'replay'")),
               lambda count: count == len(records))
         pending = until('two failed, pending ML jobs', jobs,
                         lambda rows: len(rows) == 2 and all(n > 0 and error and not done for _, n, error, done in rows),
@@ -186,7 +177,7 @@ def normal_demo(admin):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('case', choices=['replay', 'ml-recovery', 'ws', 'normal'])
+    parser.add_argument('case', choices=['pause', 'ml-recovery', 'ws', 'normal'])
     case = parser.parse_args().case
     if not re.fullmatch(r'cowhealth-check-[0-9a-f]{12}', os.environ.get('COWHEALTH_COMPOSE_PROJECT', '')):
         run('check_m7', [case])
@@ -201,7 +192,7 @@ def main():
 
     admin = Client()
     admin.login('admin')
-    {'replay': replay_pause, 'ml-recovery': ml_recovery, 'normal': normal_demo}[case](admin)
+    {'pause': generation_pause, 'ml-recovery': ml_recovery, 'normal': normal_demo}[case](admin)
 
 
 if __name__ == '__main__':
