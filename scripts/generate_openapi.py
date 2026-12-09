@@ -22,7 +22,7 @@ schemas = {
     "Identity": obj({"id": S, "username": S, "role": {"type": "string", "enum": ["admin", "operator"]}, "csrf_token": S, "farms": arr(S)}),
     "Login": obj({"username": S, "password": S}),
     "Measurement": obj({"value": N, "unit": S, "recorded_at": T, "received_at": T, "source": {"type":"string","enum":["synthetic","replay"]}, "stale": {"type":"boolean"}}),
-    "Cow": obj({"id": S, "name": S, "farm_id": S, "status": {"type":"string","enum":["anomaly","no_anomaly","insufficient_data"]}, "latest": {"type":"object","additionalProperties":ref("Measurement")}, "analysis_at": {"type":"string","format":"date-time","nullable":True}, "analysis_delayed":{"type":"boolean","nullable":True}}),
+    "Cow": obj({"id": S, "name": S, "farm_id": S, "status": {"type":"string","enum":["anomaly","no_anomaly","insufficient_data"]}, "latest": {"type":"object","additionalProperties":ref("Measurement")}, "analysis_at": {"type":"string","format":"date-time","nullable":True}, "analysis_delayed":{"type":"boolean","nullable":True}, "removed_at":{"type":"string","format":"date-time","nullable":True}}),
     "CowInput": obj({"id": S, "name": S, "farm_id": S}),
     "Point": obj({"recorded_at": T, "value": {"type":"number","nullable":True}, "min": {"type":"number","nullable":True}, "max": {"type":"number","nullable":True}, "count": N}),
     "Metric": obj({"code": S, "name": S, "unit": S, "min_value": N, "max_value": N}),
@@ -128,5 +128,7 @@ for path in paths.values():
 schemas['TimelineEntry']={'oneOf':[obj({'entry_type':{'type':'string','enum':[kind]},'event_at':T,'data':ref(data)}) for kind,data in [('manual','ManualRecord'),('prediction','Prediction'),('alert','Alert')]]}
 schemas['TimelinePage']=obj({'items':arr(ref('TimelineEntry')),'page':{'type':'integer'},'page_size':{'type':'integer'},'total':{'type':'integer'}})
 paths['/cows/{id}/health-summary']['get']['responses']['200']['content']['application/json']['schema']=ref('TimelinePage')
+route('/cows/{id}', 'delete', 'OK')
+paths['/cows/{id}']['delete']['description'] = 'Admin only. Remove the cow from the active herd and preserve its historical records.'
 contract={"openapi":"3.0.3","info":{"title":"Cow Health Monitor","version":"1.0.0"},"servers":[{"url":"/api/v1"}],"paths":paths,"components":{"securitySchemes":{"session":{"type":"apiKey","in":"cookie","name":"session"}},"schemas":schemas}}
 Path('docs/openapi.json').write_text(json.dumps(contract,ensure_ascii=False,indent=2)+'\n')

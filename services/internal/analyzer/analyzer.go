@@ -32,10 +32,10 @@ func Run(ctx context.Context, db *pgxpool.Pool) {
 	go platform.Outbox(ctx, db, "ml-analyzer")
 	client := &http.Client{Timeout: 5 * time.Second}
 	for ctx.Err() == nil {
-		_, _ = db.Exec(ctx, `INSERT INTO analysis_jobs(cow_id,window_end) SELECT cow_id,date_bin(interval '5 minutes',recorded_at,'2000-01-01')+interval '5 minutes' FROM sensor_measurements WHERE recorded_at>now()-interval '90 days' AND recorded_at<date_bin(interval '5 minutes',now(),'2000-01-01') GROUP BY 1,2 HAVING max(received_at)<now()-interval '10 seconds' ON CONFLICT DO NOTHING`)
+		_, _ = db.Exec(ctx, `INSERT INTO analysis_jobs(cow_id,window_end) SELECT cow_id,date_bin(interval '5 minutes',recorded_at,'2000-01-01')+interval '5 minutes' FROM sensor_measurements JOIN cows ON cows.id=cow_id WHERE removed_at IS NULL AND recorded_at>now()-interval '90 days' AND recorded_at<date_bin(interval '5 minutes',now(),'2000-01-01') GROUP BY 1,2 HAVING max(received_at)<now()-interval '10 seconds' ON CONFLICT DO NOTHING`)
 		rows, e := db.Query(ctx, `SELECT j.cow_id,c.farm_id,j.window_end
 		    FROM analysis_jobs j JOIN cows c ON c.id=j.cow_id
-		    WHERE j.completed_at IS NULL AND j.next_attempt_at<=now()
+		    WHERE c.removed_at IS NULL AND j.completed_at IS NULL AND j.next_attempt_at<=now()
 		    ORDER BY j.window_end,j.cow_id LIMIT 200`)
 		if e != nil {
 			platform.Pause(ctx, time.Second)
@@ -166,6 +166,13 @@ func analyze(ctx context.Context, db *pgxpool.Pool, client *http.Client, cow str
 		return e
 	}
 	defer tx.Rollback(ctx)
+	var removed bool
+	if e = tx.QueryRow(ctx, "SELECT removed_at IS NOT NULL FROM cows WHERE id=$1 FOR SHARE", cow).Scan(&removed); e != nil {
+		return e
+	}
+	if removed {
+		return nil
+	}
 	pid := platform.ID()
 	var evidence any
 	if p.Status == "anomaly" && features != nil {

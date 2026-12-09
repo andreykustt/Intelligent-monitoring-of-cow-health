@@ -46,7 +46,8 @@ export interface paths {
         get: operations["get_cows_id"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** @description Admin only. Remove the cow from the active herd and preserve its historical records. */
+        delete: operations["delete_cows_id"];
         options?: never;
         head?: never;
         patch: operations["patch_cows_id"];
@@ -731,6 +732,8 @@ export interface components {
             /** Format: date-time */
             analysis_at: string | null;
             analysis_delayed: boolean | null;
+            /** Format: date-time */
+            removed_at: string | null;
         };
         CowInput: {
             id: string;
@@ -1329,6 +1332,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Cow"];
+                };
+            };
+            /** @description Typed error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Typed error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Typed error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Typed error */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Typed error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Typed error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Typed error */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    delete_cows_id: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OK"];
                 };
             };
             /** @description Typed error */

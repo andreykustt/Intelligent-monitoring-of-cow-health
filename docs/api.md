@@ -11,6 +11,7 @@ Base: `/api/v1`. JSON, UTC ISO 8601 timestamps, pagination and typed errors. Coo
 | GET | `/cows` | paginated list: `farm_id`, `status`, `q`, `sort`, `page`, `page_size` |
 | GET | `/cows/{id}` | details + latest state |
 | POST/PATCH | `/cows` / `/cows/{id}` | animal management `[admin]` |
+| DELETE | `/cows/{id}` | remove from active herd, preserve history `[admin]` |
 | GET | `/cows/{id}/measurements` | time-filtered history with `metric_type` |
 | GET | `/cows/{id}/predictions` | ML history incl. model version |
 | GET | `/telemetry/latest` | latest per cow/metric; paging/filtering |
@@ -69,3 +70,5 @@ Machine-readable contract: `docs/openapi.json`; deterministic builder: `python3 
 - WS uses `?farm_id=` as initial scoped subscription; no client subscription messages. Server sends a JSON array of event envelopes every 500ms, max 1000 buffered events. Each connection has an exclusive broker queue (single-host MVP). Session/scope rechecked every 15s. No replay/delivery guarantee; reconnect refetches REST. `telemetry.saved.v1` is exposed as `telemetry.update.v1`; prediction.created, alert.created/updated, simulation.status_changed and manual_measurement.created also invalidate snapshots.
 - FastAPI `/predict` additionally requires window_start; v1 window duration is exactly one hour, timezone required. Missing features or unsupported schema return insufficient_data; malformed/non-finite features return 422. Source is internal trusted pipeline only.
 Telemetry history uses fixed, UTC-aligned aggregation intervals selected from the requested range, targeting up to 60 intervals plus a possible partial boundary interval. A one-hour request uses one-minute intervals. Each point still reports the mean, minimum, maximum and count, with null values for empty intervals. The same applies to `/cows/{id}/measurements` and sensor histories under `/analytics/{metric}`. Manual milk totals retain their existing interval calculation.
+
+`DELETE /cows/{id}` returns `200 {"ok":true}` for a cow on an assigned farm, including repeat requests. Unknown or out-of-scope IDs return 404. The cow ID remains reserved. The active herd list, overview, latest telemetry and new simulation selections exclude removed cows. Cow details (with UTC `removed_at`), historical measurements, predictions, observations and alerts remain accessible under farm scope. New observations and telemetry storage stop for removed cows. Existing observations can still be corrected.

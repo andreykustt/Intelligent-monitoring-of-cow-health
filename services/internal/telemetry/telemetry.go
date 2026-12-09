@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"math"
 	"net/http"
@@ -90,14 +91,18 @@ func Save(ctx context.Context, db *pgxpool.Pool, e Event) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var valid bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sensors se JOIN cows c ON c.id=se.cow_id JOIN simulations sim ON sim.farm_id=c.farm_id WHERE se.id=$1 AND se.cow_id=$2 AND se.metric_type=$3 AND sim.id=$4)`, e.Sensor, e.Cow, e.Metric, e.Simulation).Scan(&valid); err != nil {
-		return err
-	}
-	if !valid {
+	var removed bool
+	err = tx.QueryRow(ctx, `SELECT c.removed_at IS NOT NULL FROM sensors se JOIN cows c ON c.id=se.cow_id JOIN simulations sim ON sim.farm_id=c.farm_id WHERE se.id=$1 AND se.cow_id=$2 AND se.metric_type=$3 AND sim.id=$4 FOR SHARE OF c`, e.Sensor, e.Cow, e.Metric, e.Simulation).Scan(&removed)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrUnknown
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO sensor_measurements(event_id,simulation_id,cow_id,sensor_id,metric_type,value,recorded_at,received_at,source) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9 WHERE EXISTS(SELECT 1 FROM sensors se JOIN cows c ON c.id=se.cow_id JOIN simulations sim ON sim.farm_id=c.farm_id WHERE se.id=$4 AND se.cow_id=$3 AND se.metric_type=$5 AND sim.id=$2) ON CONFLICT(event_id) DO NOTHING`, e.ID, e.Simulation, e.Cow, e.Sensor, e.Metric, e.Value, e.Recorded, e.Received, e.Source)
+	if err != nil {
+		return err
+	}
+	if removed {
+		return tx.Commit(ctx)
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO sensor_measurements(event_id,simulation_id,cow_id,sensor_id,metric_type,value,recorded_at,received_at,source) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(event_id) DO NOTHING`, e.ID, e.Simulation, e.Cow, e.Sensor, e.Metric, e.Value, e.Recorded, e.Received, e.Source)
 	if err != nil {
 		return err
 	}

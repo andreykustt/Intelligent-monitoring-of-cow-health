@@ -38,7 +38,7 @@ func (s *Server) simulationCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var n int
-	if e := s.DB.QueryRow(r.Context(), "SELECT count(*) FROM cows WHERE farm_id=$1", b.Farm).Scan(&n); e != nil {
+	if e := s.DB.QueryRow(r.Context(), "SELECT count(*) FROM cows WHERE farm_id=$1 AND removed_at IS NULL", b.Farm).Scan(&n); e != nil {
 		s.fail(w, e)
 		return
 	}

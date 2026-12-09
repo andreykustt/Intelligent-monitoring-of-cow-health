@@ -3,10 +3,13 @@ package api
 import (
 	"cowhealth/internal/platform"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type manualInput struct {
@@ -117,6 +120,16 @@ func (s *Server) manualCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if returned == id {
+		var removed bool
+		e = tx.QueryRow(ctx, "SELECT removed_at IS NOT NULL FROM cows WHERE id=$1 AND farm_id=ANY($2) FOR SHARE", b.Cow, who(r).Farms).Scan(&removed)
+		if errors.Is(e, pgx.ErrNoRows) || removed {
+			platform.Error(w, 404, "NOT_FOUND", "Животное отсутствует в стаде")
+			return
+		}
+		if e != nil {
+			s.fail(w, e)
+			return
+		}
 		_, e = tx.Exec(ctx, `INSERT INTO manual_revisions SELECT id,version,payload,observed_at,created_by,created_at,'Создание' FROM manual_records WHERE id=$1`, id)
 		if e == nil {
 			_, e = tx.Exec(ctx, `INSERT INTO outbox_events(id,event_type,payload,owner) SELECT $1,'manual_measurement.created.v1',jsonb_build_object('cow_id',c.id,'farm_id',c.farm_id,'record_id',$2::text),'api-service' FROM cows c WHERE c.id=$3`, platform.ID(), id, b.Cow)
