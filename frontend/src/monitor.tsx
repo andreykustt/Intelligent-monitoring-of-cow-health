@@ -496,6 +496,9 @@ export function CowDetail() {
                 Синтетическая телеметрия · последнее окно анализа:{" "}
                 {time(q.data.analysis_at)}
               </p>
+              {q.data.removed_at && (
+                <p>Выбыло из стада {time(q.data.removed_at)}</p>
+              )}
             </div>
             <Badge status={q.data.status} />
           </div>
