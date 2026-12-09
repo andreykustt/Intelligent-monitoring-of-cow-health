@@ -179,6 +179,7 @@ function Shell({ user, onLogout }: { user: Identity; onLogout: () => void }) {
       "cows",
       "cow",
       "overview",
+      "alert-ranking",
       "history",
       "records",
       "alerts",
@@ -223,6 +224,7 @@ function Shell({ user, onLogout }: { user: Identity; onLogout: () => void }) {
           for (const event of Array.isArray(parsed) ? parsed : [parsed]) {
             const type = String(event.type);
             if (type.startsWith("telemetry.")) historyDirty = true;
+            if (type === "alert.created.v1") dirty.add("alert-ranking");
             const row = event.data?.measurement;
             if (user.role === "admin" && type === "telemetry.update.v1" &&
                 event.data?.farm_id === farm && typeof row?.event_id === "string") {

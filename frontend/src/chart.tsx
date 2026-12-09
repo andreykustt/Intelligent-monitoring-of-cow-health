@@ -1,10 +1,29 @@
 import { useEffect, useRef } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import * as echarts from "echarts/core";
-import { LineChart } from "echarts/charts";
+import { BarChart, LineChart } from "echarts/charts";
 import { GridComponent, TooltipComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
-import { number, type Point } from "./api";
-echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer]);
+import { number, type AlertRankingEntry, type Point } from "./api";
+echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, CanvasRenderer]);
+
+function useChart() {
+  const ref = useRef<HTMLDivElement>(null);
+  const instance = useRef<echarts.EChartsType | null>(null);
+  useEffect(() => {
+    if (!ref.current) return;
+    const chart = echarts.init(ref.current);
+    instance.current = chart;
+    const observer = new ResizeObserver(() => chart.resize());
+    observer.observe(ref.current);
+    return () => {
+      observer.disconnect();
+      chart.dispose();
+      instance.current = null;
+    };
+  }, []);
+  return { ref, instance };
+}
 
 function axisRange(values: number[]) {
   const min = Math.min(...values);
@@ -30,20 +49,7 @@ export default function Chart({
   unit: string;
   title?: string;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const instance = useRef<echarts.EChartsType | null>(null);
-  useEffect(() => {
-    if (!ref.current) return;
-    const chart = echarts.init(ref.current);
-    instance.current = chart;
-    const observer = new ResizeObserver(() => chart.resize());
-    observer.observe(ref.current);
-    return () => {
-      observer.disconnect();
-      chart.dispose();
-      instance.current = null;
-    };
-  }, []);
+  const { ref, instance } = useChart();
   useEffect(() => {
     const first = points.findIndex((point) => point.value !== null);
     if (first < 0) return;
@@ -98,7 +104,7 @@ export default function Chart({
         },
       ],
     });
-  }, [points, unit]);
+  }, [instance, points, unit]);
   const gaps = points.some((p) => p.value === null);
   return (
     <figure className="chart-figure">
@@ -119,6 +125,70 @@ export default function Chart({
         )}
         .{gaps && " График охватывает период от первого до последнего показания. Пропуски внутри периода видны как разрывы."}
       </p>
+    </figure>
+  );
+}
+
+function cowPath(id: string) {
+  return "/cows/" + encodeURIComponent(id);
+}
+
+export function AlertRankingChart({ rows }: { rows: AlertRankingEntry[] }) {
+  const { ref, instance } = useChart();
+  const navigate = useNavigate();
+  const axisHeight = 28;
+  useEffect(() => {
+    const chart = instance.current;
+    if (!chart) return;
+    chart.setOption({
+      animation: false,
+      color: ["#24684f"],
+      grid: { left: 4, right: 48, top: 0, bottom: axisHeight },
+      xAxis: { type: "value", minInterval: 1 },
+      yAxis: {
+        type: "category",
+        inverse: true,
+        show: false,
+        data: rows.map((row) => row.cow_id),
+      },
+      series: [{
+        type: "bar",
+        barMaxWidth: 22,
+        label: { show: true, position: "right", color: "#35483d" },
+        data: rows.map((row) => row.count),
+      }],
+    });
+    const openCow = (event: { dataIndex: number }) => {
+      const row = rows[event.dataIndex];
+      if (row) void navigate(cowPath(row.cow_id));
+    };
+    chart.on("click", "series.bar", openCow);
+    return () => {
+      chart.off("click", openCow);
+    };
+  }, [instance, navigate, rows]);
+
+  return (
+    <figure className="chart-figure alert-ranking-plot">
+      <ol className="alert-ranking-labels" style={{ paddingBottom: axisHeight }}>
+        {rows.map(({ cow_id, name, count }) => (
+          <li key={cow_id}>
+            <Link
+              to={cowPath(cow_id)}
+              title={`${cow_id} · ${name}`}
+              aria-label={`${cow_id} · ${name}, предупреждений: ${count}`}
+            >
+              {cow_id} · {name}
+            </Link>
+          </li>
+        ))}
+      </ol>
+      <div
+        ref={ref}
+        className="alert-ranking-bars"
+        style={{ height: rows.length * 36 + axisHeight }}
+        aria-hidden="true"
+      />
     </figure>
   );
 }

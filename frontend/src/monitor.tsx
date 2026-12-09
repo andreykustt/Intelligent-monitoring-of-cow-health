@@ -15,6 +15,7 @@ import {
 import {
   api,
   type Cow,
+  type AlertRankingEntry,
   type Page,
   type Overview,
   type Metric,
@@ -28,6 +29,7 @@ import {
 } from "./api";
 import {
   Badge,
+  AlertRankingChart,
   Chart,
   Empty,
   ErrorBox,
@@ -109,6 +111,7 @@ export function OverviewPage({ farm }: { farm: string }) {
           <History farm={farm} />
         </section>
       </div>
+      <AlertRanking farm={farm} />
       <section className="banner">
         <span className="banner-icon">
           <Icon name="records" size={32} />
@@ -127,6 +130,48 @@ export function OverviewPage({ farm }: { farm: string }) {
     </>
   );
 }
+
+function AlertRanking({ farm }: { farm: string }) {
+  const [period, setPeriod] = useState("24h");
+  const ranking = useQuery({
+    queryKey: ["alert-ranking", farm, period],
+    queryFn: ({ signal }) =>
+      api<AlertRankingEntry[]>(
+        "/analytics/alert-ranking?" + new URLSearchParams({ farm_id: farm, period }),
+        "GET",
+        undefined,
+        undefined,
+        signal,
+      ),
+    refetchInterval: 60_000,
+  });
+
+  return (
+    <section className="panel" aria-labelledby="alert-ranking-title">
+      <div className="section-heading">
+        <h2 id="alert-ranking-title">Коровы с наибольшим числом предупреждений</h2>
+        <label>
+          Период рейтинга
+          <select value={period} onChange={(event) => setPeriod(event.target.value)}>
+            <option value="24h">Последние 24 часа</option>
+            <option value="7d">Последние 7 дней</option>
+            <option value="30d">Последние 30 дней</option>
+          </select>
+        </label>
+      </div>
+      {ranking.isPending && <Loading>Загрузка рейтинга…</Loading>}
+      <ErrorBox error={ranking.error} retry={() => void ranking.refetch()} />
+      {ranking.data && (ranking.data.length > 0 ? (
+        <AlertRankingChart rows={ranking.data} />
+      ) : (
+        <Empty description="Попробуйте выбрать более длинный период.">
+          За этот период предупреждений нет
+        </Empty>
+      ))}
+    </section>
+  );
+}
+
 export function Monitor({ farm }: { farm: string }) {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
