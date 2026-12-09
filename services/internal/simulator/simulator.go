@@ -20,12 +20,20 @@ type run struct {
 	Config          platform.SimConfig
 	Cows            []string
 	Started         time.Time
+	PausedAt        time.Time
+	PausedFor       time.Duration
 	Last            map[string]time.Time
 	Values          map[string]float64
 	RNG             *rand.Rand
 	Sent, Retries   int
 	ReplayIndex     int
-	ReplayStart     time.Time
+}
+
+func (a *run) elapsed(now time.Time) time.Duration {
+	if !a.PausedAt.IsZero() {
+		now = a.PausedAt
+	}
+	return now.Sub(a.Started) - a.PausedFor
 }
 
 func Run(ctx context.Context, db *pgxpool.Pool) {
@@ -67,16 +75,23 @@ func Run(ctx context.Context, db *pgxpool.Pool) {
 				}
 				if a.State != "failed" {
 					switch action {
-					case "start", "resume":
+					case "start":
+						a.State = "running"
+					case "resume":
+						if !a.PausedAt.IsZero() {
+							a.PausedFor += time.Since(a.PausedAt)
+							a.PausedAt = time.Time{}
+						}
 						a.State = "running"
 					case "pause":
+						a.PausedAt = time.Now()
 						a.State = "paused"
 					case "stop":
 						a.State = "stopped"
 					}
 				}
 				if a.Cows == nil {
-					cr, e := db.Query(ctx, "SELECT id FROM cows WHERE farm_id=$1 ORDER BY id LIMIT $2", farm, a.Config.CowCount)
+					cr, e := db.Query(ctx, "SELECT id FROM cows WHERE farm_id=$1 AND removed_at IS NULL ORDER BY id LIMIT $2", farm, a.Config.CowCount)
 					if e == nil {
 						for cr.Next() {
 							var cow string
@@ -93,7 +108,7 @@ func Run(ctx context.Context, db *pgxpool.Pool) {
 		rows.Close()
 		for _, a := range runs {
 			if a.State == "running" {
-				if time.Since(a.Started) > time.Duration(a.Config.Duration)*time.Second {
+				if a.elapsed(time.Now()) >= time.Duration(a.Config.Duration)*time.Second {
 					a.State = "completed"
 				} else if a.Config.Mode == "replay" {
 					replay(ctx, a, client)
@@ -109,7 +124,7 @@ func Run(ctx context.Context, db *pgxpool.Pool) {
 	}
 }
 func status(ctx context.Context, a *run, p *platform.Publisher) bool {
-	b, _ := json.Marshal(map[string]any{"event_id": platform.ID(), "type": "simulation.status_changed.v1", "occurred_at": time.Now().UTC(), "data": map[string]any{"id": a.ID, "farm_id": a.Farm, "version": a.Version, "state": a.State, "progress": map[string]any{"sent": a.Sent, "retries": a.Retries, "elapsed_seconds": int(time.Since(a.Started).Seconds())}}})
+	b, _ := json.Marshal(map[string]any{"event_id": platform.ID(), "type": "simulation.status_changed.v1", "occurred_at": time.Now().UTC(), "data": map[string]any{"id": a.ID, "farm_id": a.Farm, "version": a.Version, "state": a.State, "progress": map[string]any{"sent": a.Sent, "retries": a.Retries, "elapsed_seconds": int(a.elapsed(time.Now()).Seconds())}}})
 	c, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	return p.Publish(c, "simulation.status_changed.v1", b) == nil
@@ -171,12 +186,10 @@ func generate(ctx context.Context, a *run, client *http.Client) {
 	}
 }
 func replay(ctx context.Context, a *run, client *http.Client) {
-	if a.ReplayStart.IsZero() {
-		a.ReplayStart = time.Now()
-	}
 	for a.ReplayIndex < len(a.Config.Replay) {
 		r := a.Config.Replay[a.ReplayIndex]
-		if time.Since(a.ReplayStart).Seconds() < r.Recorded.Sub(a.Config.Replay[0].Recorded).Seconds()/a.Config.Speed {
+		elapsed := a.elapsed(time.Now()).Seconds()
+		if elapsed >= float64(a.Config.Duration) || elapsed < r.Recorded.Sub(a.Config.Replay[0].Recorded).Seconds()/a.Config.Speed {
 			return
 		}
 		valid := false

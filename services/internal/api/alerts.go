@@ -14,6 +14,33 @@ func (s *Server) alerts(w http.ResponseWriter, r *http.Request) {
 	}
 	s.paged(w, r, `SELECT to_jsonb(a) item,row_number() OVER(ORDER BY a.last_seen DESC) ordinal FROM alerts a JOIN cows c ON c.id=a.cow_id WHERE c.farm_id=ANY($1) AND ($2='' OR state=$2) AND ($3='' OR c.farm_id=$3)`, who(r).Farms, state, r.URL.Query().Get("farm_id"))
 }
+
+func (s *Server) alertRanking(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	var hours int
+	switch query.Get("period") {
+	case "", "24h":
+		hours = 24
+	case "7d":
+		hours = 7 * 24
+	case "30d":
+		hours = 30 * 24
+	default:
+		platform.Error(w, 422, "VALIDATION_ERROR", "Неизвестный период рейтинга")
+		return
+	}
+	s.list(w, r, `
+		SELECT jsonb_build_object('cow_id', c.id, 'name', c.name, 'count', count(*))
+		FROM alerts a
+		JOIN cows c ON c.id = a.cow_id
+		WHERE c.farm_id = ANY($1) AND ($2 = '' OR c.farm_id = $2)
+		  AND a.created_at >= statement_timestamp() - make_interval(hours => $3)
+		  AND a.created_at < statement_timestamp()
+		GROUP BY c.id
+		ORDER BY count(*) DESC, c.id ASC
+		LIMIT 10`, who(r).Farms, query.Get("farm_id"), hours)
+}
+
 func (s *Server) alert(w http.ResponseWriter, r *http.Request) {
 	s.one(w, r, `SELECT to_jsonb(a)||jsonb_build_object('prediction',to_jsonb(p),'actions',(SELECT COALESCE(jsonb_agg(to_jsonb(x) ORDER BY x.created_at),'[]') FROM alert_actions x WHERE x.alert_id=a.id)) FROM alerts a JOIN cows c ON c.id=a.cow_id JOIN ml_predictions p ON p.id=a.prediction_id WHERE a.id::text=$1 AND c.farm_id=ANY($2)`, r.PathValue("id"), who(r).Farms)
 }

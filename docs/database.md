@@ -30,3 +30,5 @@ Analysis jobs are durable and retried independently. Prediction uniqueness is (c
 Unknown/invalid worker messages are dead-lettered; transient processing errors are requeued with quorum delivery limit 5. Delivery is at-least-once. No automatic retention/partitioning. Migration rollback SQL is explicit and destructive for the initial schema; use backup and operator review.
 
 Migration 002 adds nullable `ml_predictions.metric_summary` (JSONB). New anomaly predictions store the exact per-metric inputs to inference. Existing rows keep a null summary.
+
+Migration `004_cow_removed_at` adds nullable `cows.removed_at`. A null value means active herd membership. Removal sets the timestamp and writes one `cow.removed` audit entry atomically. Cow and sensor IDs and historical foreign keys are preserved.

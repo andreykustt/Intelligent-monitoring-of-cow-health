@@ -11,11 +11,13 @@ Base: `/api/v1`. JSON, UTC ISO 8601 timestamps, pagination and typed errors. Coo
 | GET | `/cows` | paginated list: `farm_id`, `status`, `q`, `sort`, `page`, `page_size` |
 | GET | `/cows/{id}` | details + latest state |
 | POST/PATCH | `/cows` / `/cows/{id}` | animal management `[admin]` |
+| DELETE | `/cows/{id}` | remove from active herd, preserve history `[admin]` |
 | GET | `/cows/{id}/measurements` | time-filtered history with `metric_type` |
 | GET | `/cows/{id}/predictions` | ML history incl. model version |
 | GET | `/telemetry/latest` | latest per cow/metric; paging/filtering |
 | GET | `/telemetry/history` | server-side time window and downsampling |
 | GET | `/analytics/overview` | herd overview |
+| GET | `/analytics/alert-ranking` | 10 cows with the most alerts created in the selected period |
 | GET | `/analytics/{metric}` | aggregated bins by date, farm, cow group |
 | GET | `/alerts` | paginated alerts |
 | POST | `/alerts/{id}/acknowledge` | acknowledge with optional note, accepts `{}` |
@@ -54,9 +56,10 @@ Machine-readable contract: `docs/openapi.json`; deterministic builder: `python3 
 
 - Lists `/cows`, `/alerts`, `/users`, `/simulations`, predictions and health-summary return `{items,page,page_size,total}`. Page defaults 1/25, max page_size 100. Metric registry and aggregated chart series return arrays.
 - `GET /metrics` returns code, Russian name, unit and technical validation bounds. These are not medical reference intervals.
-- `GET /simulations` lists runs. `POST /simulations` takes `{farm_id,config}` and returns 202 `{id,state}`; actions return 202 after command storage, actual state changes asynchronously. PATCH config takes a complete configuration; cow_count and mode cannot change live. Replay is a bounded inline array of 1–1000 `{cow_id,metric_type,value,recorded_at}` records, playback_speed in (0,100]. No file upload.
+- `GET /simulations` lists runs. `POST /simulations` takes `{farm_id,config}` and returns 202 `{id,state}`; actions return 202 after command storage, actual state changes asynchronously. PATCH config takes a complete configuration; cow_count and mode cannot change live. Replay is a bounded inline array of 1–1000 `{cow_id,metric_type,value,recorded_at}` records, playback_speed in (0,100]. No file upload. Paused time is excluded from `progress.elapsed_seconds`, the duration limit and replay timing. Resume continues from the last sent record.
 - Login requires the configured Origin and sets an HttpOnly SameSite=Strict session cookie. `/auth/me` returns `{id,username,role,csrf_token,farms}`. Every authenticated mutation requires `X-CSRF-Token` plus matching Origin. Session lifetime 12 hours; Secure cookie configurable for HTTPS.
 - `GET /alerts/{id}` includes prediction and action history. For newly stored anomalies, `prediction.metric_summary` contains the mean, population standard deviation, and slope per minute of each metric used by the model. Older predictions may have a null summary. The summary describes the analysis inputs, with no per-metric attribution.
+- `GET /analytics/alert-ranking` accepts `period=24h|7d|30d` (default `24h`) and optional `farm_id`. Periods are rolling windows of 24, 168 or 720 hours. The lower bound is inclusive and the server's query start time is exclusive. It returns up to 10 entries `{cow_id,name,count}` sorted by descending count and ascending cow ID. Each alert is counted once by `created_at`, including resolved alerts. The query is scoped to the session's farms; an inaccessible farm or no matching alerts returns `[]`. An unsupported period returns 422.
 - `POST /alerts/resolve-all` takes `{farm_id}` for a farm assigned to the authenticated admin or operator. It closes open and acknowledged alerts across all pages and filters, records a resolve action and publishes an update via outbox for each closed alert, and returns `{resolved_count}`. Already resolved alerts are skipped and later arrivals can require a new action.
 - `PATCH /users/{id}` changes role, active and full farm list; `POST /users/{id}/password` takes `{password}` and revokes sessions. Scope changes also revoke sessions. Last active admin cannot be disabled.
 - Manual POST bodies use `{cow_id,observed_at,payload}`; `observed_at` is the unified API name for actual measurement/sample/inspection time, distinct from created_at. `Idempotency-Key` is required. Reuse for another payload returns 409.
@@ -68,3 +71,5 @@ Machine-readable contract: `docs/openapi.json`; deterministic builder: `python3 
 - WS uses `?farm_id=` as initial scoped subscription; no client subscription messages. Server sends a JSON array of event envelopes every 500ms, max 1000 buffered events. Each connection has an exclusive broker queue (single-host MVP). Session/scope rechecked every 15s. No replay/delivery guarantee; reconnect refetches REST. `telemetry.saved.v1` is exposed as `telemetry.update.v1`; prediction.created, alert.created/updated, simulation.status_changed and manual_measurement.created also invalidate snapshots.
 - FastAPI `/predict` additionally requires window_start; v1 window duration is exactly one hour, timezone required. Missing features or unsupported schema return insufficient_data; malformed/non-finite features return 422. Source is internal trusted pipeline only.
 Telemetry history uses fixed, UTC-aligned aggregation intervals selected from the requested range, targeting up to 60 intervals plus a possible partial boundary interval. A one-hour request uses one-minute intervals. Each point still reports the mean, minimum, maximum and count, with null values for empty intervals. The same applies to `/cows/{id}/measurements` and sensor histories under `/analytics/{metric}`. Manual milk totals retain their existing interval calculation.
+
+`DELETE /cows/{id}` returns `200 {"ok":true}` for a cow on an assigned farm, including repeat requests. Unknown or out-of-scope IDs return 404. The cow ID remains reserved. The active herd list, overview, latest telemetry and new simulation selections exclude removed cows. Cow details (with UTC `removed_at`), historical measurements, predictions, observations and alerts remain accessible under farm scope. New observations and telemetry storage stop for removed cows. Existing observations can still be corrected.

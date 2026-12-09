@@ -22,7 +22,7 @@ schemas = {
     "Identity": obj({"id": S, "username": S, "role": {"type": "string", "enum": ["admin", "operator"]}, "csrf_token": S, "farms": arr(S)}),
     "Login": obj({"username": S, "password": S}),
     "Measurement": obj({"value": N, "unit": S, "recorded_at": T, "received_at": T, "source": {"type":"string","enum":["synthetic","replay"]}, "stale": {"type":"boolean"}}),
-    "Cow": obj({"id": S, "name": S, "farm_id": S, "status": {"type":"string","enum":["anomaly","no_anomaly","insufficient_data"]}, "latest": {"type":"object","additionalProperties":ref("Measurement")}, "analysis_at": {"type":"string","format":"date-time","nullable":True}, "analysis_delayed":{"type":"boolean","nullable":True}}),
+    "Cow": obj({"id": S, "name": S, "farm_id": S, "status": {"type":"string","enum":["anomaly","no_anomaly","insufficient_data"]}, "latest": {"type":"object","additionalProperties":ref("Measurement")}, "analysis_at": {"type":"string","format":"date-time","nullable":True}, "analysis_delayed":{"type":"boolean","nullable":True}, "removed_at":{"type":"string","format":"date-time","nullable":True}}),
     "CowInput": obj({"id": S, "name": S, "farm_id": S}),
     "Point": obj({"recorded_at": T, "value": {"type":"number","nullable":True}, "min": {"type":"number","nullable":True}, "max": {"type":"number","nullable":True}, "count": N}),
     "Metric": obj({"code": S, "name": S, "unit": S, "min_value": N, "max_value": N}),
@@ -33,6 +33,7 @@ schemas = {
     "Simulation":obj({"id":S,"farm_id":S,"state":S,"config":ref("SimulationConfig"),"version":{"type":"integer"},"created_at":T,"progress":{"type":"object","additionalProperties":True}}),
     "User":obj({"id":S,"username":S,"role":{"type":"string","enum":["admin","operator"]},"active":{"type":"boolean"},"farms":arr(S)}),
     "Overview":obj({k:{"type":"integer"} for k in ["total","anomaly","no_anomaly","insufficient_data","with_data","alerts"]}),
+    "AlertRankingEntry":obj({"cow_id":S,"name":S,"count":{"type":"integer","minimum":1}}),
     "Error":obj({"error":obj({"code":S,"message":S,"details":{"type":"object","additionalProperties":True}})}),
     "Generic":{"type":"object","additionalProperties":True},
 }
@@ -66,6 +67,13 @@ def route(path, method, response="Generic", body=None, paged=False):
     paths.setdefault(path,{})[method]=op
 for p,res,page in [('/auth/me','Identity',False),('/cows','CowPage',True),('/cows/{id}','Cow',False),('/metrics','Generic',False),('/telemetry/latest','Generic',True),('/telemetry/history','Generic',False),('/cows/{id}/measurements','Generic',False),('/cows/{id}/predictions','Generic',True),('/cows/{id}/health-summary','ManualRecordPage',True),('/alerts','AlertPage',True),('/alerts/{id}','Generic',False),('/simulations','SimulationPage',True),('/simulations/{id}','Simulation',False),('/users','UserPage',True),('/analytics/overview','Overview',False),('/analytics/{metric}','Generic',False)]:
     route(p,'get',res,paged=page)
+route('/analytics/alert-ranking','get')
+ranking = paths['/analytics/alert-ranking']['get']
+ranking['parameters'] = [
+    {"name":"farm_id","in":"query","schema":S},
+    {"name":"period","in":"query","schema":{"type":"string","enum":["24h","7d","30d"],"default":"24h"}},
+]
+ranking['responses']['200']['content']['application/json']['schema'] = arr(ref('AlertRankingEntry'))
 for p,body in [('/auth/login','Login'),('/auth/logout',None),('/cows','CowInput'),('/simulations','Generic'),('/users','Generic'),('/users/{id}/password','Generic'),('/alerts/{id}/acknowledge','Generic'),('/alerts/{id}/resolve','Generic')]:
     route(p,'post',body=body)
 for p,b in [('/cows/{id}','CowInput'),('/users/{id}','Generic'),('/simulations/{id}/config','SimulationConfig')]:
@@ -120,5 +128,7 @@ for path in paths.values():
 schemas['TimelineEntry']={'oneOf':[obj({'entry_type':{'type':'string','enum':[kind]},'event_at':T,'data':ref(data)}) for kind,data in [('manual','ManualRecord'),('prediction','Prediction'),('alert','Alert')]]}
 schemas['TimelinePage']=obj({'items':arr(ref('TimelineEntry')),'page':{'type':'integer'},'page_size':{'type':'integer'},'total':{'type':'integer'}})
 paths['/cows/{id}/health-summary']['get']['responses']['200']['content']['application/json']['schema']=ref('TimelinePage')
+route('/cows/{id}', 'delete', 'OK')
+paths['/cows/{id}']['delete']['description'] = 'Admin only. Remove the cow from the active herd and preserve its historical records.'
 contract={"openapi":"3.0.3","info":{"title":"Cow Health Monitor","version":"1.0.0"},"servers":[{"url":"/api/v1"}],"paths":paths,"components":{"securitySchemes":{"session":{"type":"apiKey","in":"cookie","name":"session"}},"schemas":schemas}}
 Path('docs/openapi.json').write_text(json.dumps(contract,ensure_ascii=False,indent=2)+'\n')

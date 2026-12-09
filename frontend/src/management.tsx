@@ -691,6 +691,9 @@ export function SimulationsPage({ farm, readings, connected }: {
 export function AnimalsPage({ farm }: { farm: string }) {
   const [error, setError] = useState<unknown>();
   const [saved, setSaved] = useState(false);
+  const [removing, setRemoving] = useState<string>();
+  const [removed, setRemoved] = useState("");
+  const [removeError, setRemoveError] = useState<unknown>();
   const [editing, setEditing] = useState<Cow>();
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounced(search);
@@ -713,13 +716,47 @@ export function AnimalsPage({ farm }: { farm: string }) {
         `/cows?farm_id=${farm}&page=${page}&q=${encodeURIComponent(debouncedSearch)}`,
       ),
   });
+  async function removeCow(cow: Cow) {
+    if (
+      !window.confirm(
+        `Удалить из стада животное ${cow.id} · ${cow.name}? История наблюдений сохранится.`,
+      )
+    )
+      return;
+    setRemoving(cow.id);
+    setRemoved("");
+    setRemoveError(undefined);
+    try {
+      await api<ApiSchema["schemas"]["OK"]>(
+        "/cows/" + encodeURIComponent(cow.id),
+        "DELETE",
+      );
+      if (editing?.id === cow.id) {
+        setEditing(undefined);
+        setSaved(false);
+        setError(undefined);
+      }
+      setRemoved(cow.id);
+      if (page > 1 && q.data?.items.length === 1) setPage(page - 1);
+      await Promise.all(
+        ["animals", "cows", "cow-options", "overview", "cow"].map((key) =>
+          client.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
+    } catch (err) {
+      setRemoveError(err);
+    } finally {
+      setRemoving(undefined);
+    }
+  }
+
   return (
     <>
       <div className="page-heading">
         <div>
           <span className="eyebrow">СПРАВОЧНИК</span>
           <h1>Животные</h1>
-          <p>Регистрация и изменение сведений о животных.</p>
+          <p>Регистрация, редактирование и удаление животных из стада.</p>
         </div>
       </div>
       <section className="panel">
@@ -739,7 +776,7 @@ export function AnimalsPage({ farm }: { farm: string }) {
             setError(undefined);
             try {
               await api(
-                "/cows" + (editing ? "/" + editing.id : ""),
+                "/cows" + (editing ? "/" + encodeURIComponent(editing.id) : ""),
                 editing ? "PATCH" : "POST",
                 { id: f.get("id"), name: f.get("name"), farm_id: farm },
               );
@@ -782,7 +819,7 @@ export function AnimalsPage({ farm }: { farm: string }) {
             </p>
           )}
           <div className="actions">
-            <button className="primary" disabled={busy}>
+            <button className="primary" disabled={busy || !!removing}>
               {busy ? "Сохранение…" : "Сохранить"}
             </button>
             {editing && (
@@ -804,23 +841,42 @@ export function AnimalsPage({ farm }: { farm: string }) {
           aria-label="Поиск животных"
         />
         <ErrorBox error={q.error} retry={() => void q.refetch()} />
+        <ErrorBox error={removeError} />
+        {removed && (
+          <p className="success" role="status">
+            Животное {removed} удалено из стада.{" "}
+            <Link to={"/cows/" + encodeURIComponent(removed)}>
+              Открыть историю
+            </Link>
+          </p>
+        )}
         {q.isPending && <Loading />}
         {q.isSuccess && !q.data.items.length && <Empty />}
         {q.data?.items.map((c) => (
           <div className="summary-row" key={c.id}>
-            <Link to={"/cows/" + c.id}>
+            <Link to={"/cows/" + encodeURIComponent(c.id)}>
               {c.id} · {c.name}
             </Link>
-            <button
-              onClick={() => {
-                setEditing(c);
-                formRef.current?.scrollIntoView({ block: "start" });
-                setError(undefined);
-                setSaved(false);
-              }}
-            >
-              Изменить
-            </button>
+            <div className="actions">
+              <button
+                disabled={busy || !!removing}
+                onClick={() => {
+                  setEditing(c);
+                  formRef.current?.scrollIntoView({ block: "start" });
+                  setError(undefined);
+                  setSaved(false);
+                }}
+              >
+                Изменить
+              </button>
+              <button
+                disabled={busy || !!removing}
+                onClick={() => void removeCow(c)}
+                aria-label={`Удалить из стада ${c.id}`}
+              >
+                {removing === c.id ? "Удаление…" : "Удалить из стада"}
+              </button>
+            </div>
           </div>
         ))}
         <Pager page={page} total={q.data?.total || 0} onChange={setPage} />

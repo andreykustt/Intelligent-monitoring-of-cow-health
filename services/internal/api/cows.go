@@ -22,11 +22,32 @@ func (s *Server) cows(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 422, "VALIDATION_ERROR", "Недопустимая сортировка")
 		return
 	}
-	s.paged(w, r, `SELECT to_jsonb(t) item,row_number() OVER(ORDER BY `+order+`) ordinal FROM (`+cowSelect+`)t WHERE farm_id=ANY($1) AND ($2='' OR farm_id=$2) AND ($3='' OR id ILIKE '%'||$3||'%' OR name ILIKE '%'||$3||'%') AND ($4='' OR status=$4)`, who(r).Farms, q.Get("farm_id"), q.Get("q"), status)
+	s.paged(w, r, `SELECT to_jsonb(t) item,row_number() OVER(ORDER BY `+order+`) ordinal FROM (`+cowSelect+`)t WHERE removed_at IS NULL AND farm_id=ANY($1) AND ($2='' OR farm_id=$2) AND ($3='' OR id ILIKE '%'||$3||'%' OR name ILIKE '%'||$3||'%') AND ($4='' OR status=$4)`, who(r).Farms, q.Get("farm_id"), q.Get("q"), status)
 }
 func (s *Server) cow(w http.ResponseWriter, r *http.Request) {
 	s.one(w, r, `SELECT to_jsonb(t) FROM (`+cowSelect+`)t WHERE id=$1 AND farm_id=ANY($2)`, r.PathValue("id"), who(r).Farms)
 }
+func (s *Server) removeCow(w http.ResponseWriter, r *http.Request) {
+	if !admin(w, r) {
+		return
+	}
+	id := r.PathValue("id")
+	tag, err := s.DB.Exec(r.Context(), `WITH removed AS (
+		UPDATE cows SET removed_at=now()
+		WHERE id=$1 AND farm_id=ANY($2) AND removed_at IS NULL RETURNING id
+	) INSERT INTO audit_log(id,user_id,action,resource_id)
+	SELECT $3,$4,'cow.removed',id FROM removed`, id, who(r).Farms, platform.ID(), who(r).ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		s.one(w, r, `SELECT '{"ok":true}'::jsonb FROM cows WHERE id=$1 AND farm_id=ANY($2) AND removed_at IS NOT NULL`, id, who(r).Farms)
+		return
+	}
+	platform.JSON(w, 200, map[string]bool{"ok": true})
+}
+
 func (s *Server) saveCow(w http.ResponseWriter, r *http.Request) {
 	if !admin(w, r) {
 		return
@@ -63,7 +84,12 @@ func (s *Server) saveCow(w http.ResponseWriter, r *http.Request) {
 	if id == "" {
 		_, e = tx.Exec(r.Context(), "INSERT INTO cows(id,name,farm_id) VALUES($1,$2,$3)", b.ID, b.Name, b.Farm)
 	} else {
-		_, e = tx.Exec(r.Context(), "UPDATE cows SET name=$2,farm_id=$3 WHERE id=$1", b.ID, b.Name, b.Farm)
+		tag, err := tx.Exec(r.Context(), "UPDATE cows SET name=$2,farm_id=$3 WHERE id=$1 AND farm_id=ANY($4) AND removed_at IS NULL", b.ID, b.Name, b.Farm, who(r).Farms)
+		e = err
+		if e == nil && tag.RowsAffected() == 0 {
+			platform.Error(w, 404, "NOT_FOUND", "Животное отсутствует в стаде")
+			return
+		}
 	}
 	if e != nil {
 		platform.Error(w, 409, "CONFLICT", "Идентификатор уже существует или данные некорректны")
@@ -83,7 +109,7 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	s.list(w, r, "SELECT to_jsonb(m) FROM metric_definitions m ORDER BY code")
 }
 func (s *Server) latest(w http.ResponseWriter, r *http.Request) {
-	s.paged(w, r, `SELECT to_jsonb(t) item,row_number() OVER(ORDER BY cow_id,metric_type) ordinal FROM (SELECT l.*,m.unit FROM cow_latest_state l JOIN cows c ON c.id=l.cow_id JOIN metric_definitions m ON m.code=l.metric_type WHERE c.farm_id=ANY($1) AND ($2='' OR c.farm_id=$2))t`, who(r).Farms, r.URL.Query().Get("farm_id"))
+	s.paged(w, r, `SELECT to_jsonb(t) item,row_number() OVER(ORDER BY cow_id,metric_type) ordinal FROM (SELECT l.*,m.unit FROM cow_latest_state l JOIN cows c ON c.id=l.cow_id JOIN metric_definitions m ON m.code=l.metric_type WHERE c.removed_at IS NULL AND c.farm_id=ANY($1) AND ($2='' OR c.farm_id=$2))t`, who(r).Farms, r.URL.Query().Get("farm_id"))
 }
 func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -150,5 +176,5 @@ func (s *Server) predictions(w http.ResponseWriter, r *http.Request) {
 	s.paged(w, r, `SELECT (to_jsonb(p)-ARRAY['metric_summary','herd_evidence']) item,row_number() OVER(ORDER BY window_end DESC) ordinal FROM ml_predictions p WHERE cow_id=$1`, r.PathValue("id"))
 }
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
-	s.one(w, r, `WITH herd AS(`+cowSelect+`) SELECT jsonb_build_object('total',count(*),'anomaly',count(*) FILTER(WHERE status='anomaly'),'no_anomaly',count(*) FILTER(WHERE status='no_anomaly'),'insufficient_data',count(*) FILTER(WHERE status='insufficient_data'),'with_data',count(*) FILTER(WHERE latest!='{}'),'alerts',(SELECT count(*) FROM alerts a JOIN cows c ON c.id=a.cow_id WHERE c.farm_id=ANY($1) AND a.state!='resolved' AND ($2='' OR c.farm_id=$2))) FROM herd WHERE farm_id=ANY($1) AND ($2='' OR farm_id=$2)`, who(r).Farms, r.URL.Query().Get("farm_id"))
+	s.one(w, r, `WITH herd AS(`+cowSelect+`) SELECT jsonb_build_object('total',count(*),'anomaly',count(*) FILTER(WHERE status='anomaly'),'no_anomaly',count(*) FILTER(WHERE status='no_anomaly'),'insufficient_data',count(*) FILTER(WHERE status='insufficient_data'),'with_data',count(*) FILTER(WHERE latest!='{}'),'alerts',(SELECT count(*) FROM alerts a JOIN cows c ON c.id=a.cow_id WHERE c.removed_at IS NULL AND c.farm_id=ANY($1) AND a.state!='resolved' AND ($2='' OR c.farm_id=$2))) FROM herd WHERE removed_at IS NULL AND farm_id=ANY($1) AND ($2='' OR farm_id=$2)`, who(r).Farms, r.URL.Query().Get("farm_id"))
 }

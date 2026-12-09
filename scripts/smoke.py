@@ -97,6 +97,28 @@ responses = contract['paths'][config_path]['patch']['responses']
 assert '202' in responses and '200' not in responses
 updated = admin.call(config_path.format(id=sim['id']), 'PATCH', config, 202)
 assert isinstance(updated['version'], int) and updated['state'] == 'running', updated
+cow_path = '/cows/' + cow
+operator.call(cow_path, 'DELETE', expected=403)
+admin.call(cow_path, 'DELETE', expected=403, headers={'X-CSRF-Token':'wrong'})
+admin.call('/cows/UNKNOWN', 'DELETE', expected=404)
+total_before_removal = operator.call('/analytics/overview?farm_id=demo')['total']
+assert admin.call(cow_path, 'DELETE') == {'ok':True}
+archived = operator.call(cow_path)
+assert archived['removed_at'] and archived['latest'], archived
+assert admin.call(cow_path, 'DELETE') == {'ok':True}
+assert operator.call(cow_path)['removed_at'] == archived['removed_at']
+assert operator.call('/cows?farm_id=demo&q='+cow)['total'] == 0
+assert operator.call('/analytics/overview?farm_id=demo')['total'] == total_before_removal - 1
+assert operator.call(cow_path+'/health-summary')['total'] >= 5
+operator.call('/inspections', 'POST', {
+    'cow_id':cow,'observed_at':datetime.now(timezone.utc).isoformat(),'payload':payloads['inspections'],
+}, 404, {'Idempotency-Key':str(uuid.uuid4())})
+admin.call(cow_path, 'PATCH', {'name':'Архивное животное','farm_id':'demo'}, 404)
+time.sleep(6)
+def latest_recorded_at(card):
+    return {metric: value['recorded_at'] for metric, value in card['latest'].items()}
+assert latest_recorded_at(operator.call(cow_path)) == latest_recorded_at(archived)
+print('PASS admin-only cow removal, idempotency, active herd filters, preserved history and stopped storage')
 admin.call('/simulations/'+sim['id']+'/stop','POST',{},202)
 wait_for_simulation(admin, sim['id'], 'stopped')
 print('PASS simulator start, persisted telemetry, pause, resume and stop')

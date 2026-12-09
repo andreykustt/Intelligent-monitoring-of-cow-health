@@ -15,6 +15,8 @@ ORIGIN = env.get('APP_ORIGIN', 'http://localhost:8080')
 
 def compose_args(*args):
     command = ['docker', 'compose', '--file', str(ROOT / 'compose.yaml'), '--env-file', str(ENV_FILE)]
+    if override := os.environ.get('COWHEALTH_COMPOSE_OVERRIDE'):
+        command.extend(['--file', override])
     if project := os.environ.get('COWHEALTH_COMPOSE_PROJECT'):
         command.extend(['--project-name', project])
     return [*command, *args]
