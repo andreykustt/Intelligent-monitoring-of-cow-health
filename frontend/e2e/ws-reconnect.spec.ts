@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Response } from "@playwright/test";
 
 declare global {
   interface Window {
@@ -9,6 +9,11 @@ declare global {
 
 test.skip(!process.env.COWHEALTH_COMPOSE_PROJECT, "Requires the disposable M7 stack");
 
+function cowSnapshot(response: Response) {
+  return new URL(response.url()).pathname === "/api/v1/cows/COW-001" &&
+    response.request().method() === "GET";
+}
+
 test("a real WebSocket reconnect reloads telemetry missed during the outage", async ({ page }) => {
   test.setTimeout(60_000);
   const password = process.env.ADMIN_PASSWORD;
@@ -16,6 +21,7 @@ test("a real WebSocket reconnect reloads telemetry missed during the outage", as
   if (!password || !origin) throw new Error("Run python3 scripts/check_m7.py ws");
 
   await page.addInitScript(() => {
+    window.m7BlockStream = true;
     const NativeWebSocket = window.WebSocket;
     window.WebSocket = class extends NativeWebSocket {
       constructor(url: string | URL, protocols?: string | string[]) {
@@ -41,8 +47,13 @@ test("a real WebSocket reconnect reloads telemetry missed during the outage", as
   const activity = page.locator("article.metric-card").filter({
     has: page.getByText("Активность", { exact: true }),
   });
-  await expect(connected).toBeVisible();
   await expect(activity).toContainText("Нет показаний");
+
+  // Drain the initial onopen refresh before creating a gap in delivery.
+  const initialRefresh = page.waitForResponse(cowSnapshot);
+  await page.evaluate(() => { window.m7BlockStream = false; });
+  await expect(connected).toBeVisible();
+  expect((await initialRefresh).ok()).toBe(true);
 
   await page.evaluate(() => {
     window.m7BlockStream = true;
@@ -71,10 +82,7 @@ test("a real WebSocket reconnect reloads telemetry missed during the outage", as
   }, { timeout: 15_000 }).toBe(0.73);
   await expect(activity).toContainText("Нет показаний");
 
-  const refresh = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === "/api/v1/cows/COW-001" &&
-    response.request().method() === "GET",
-  );
+  const refresh = page.waitForResponse(cowSnapshot);
   await page.evaluate(() => { window.m7BlockStream = false; });
   await expect(connected).toBeVisible({ timeout: 25_000 });
   const refreshed = await refresh;
