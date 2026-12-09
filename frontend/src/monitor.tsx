@@ -25,7 +25,6 @@ import {
   metricNames,
   time,
   number,
-  farmName,
 } from "./api";
 import {
   Badge,
@@ -532,7 +531,7 @@ export function CowDetail() {
           <div className="page-heading">
             <div>
               <span className="eyebrow">
-                КАРТОЧКА ЖИВОТНОГО · {farmName(q.data.farm_id)}
+                КАРТОЧКА ЖИВОТНОГО
               </span>
               <h1>
                 {q.data.id} <span className="light-title">{q.data.name}</span>

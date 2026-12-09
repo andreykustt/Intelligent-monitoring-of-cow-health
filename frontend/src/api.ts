@@ -94,7 +94,7 @@ export const number = (value: number, digits = 2) =>
   new Intl.NumberFormat("ru-RU", { maximumFractionDigits: digits }).format(
     value,
   );
-export const farmName = (id: string) => (id === "demo" ? "Учебная ферма" : id);
+export const farmName = (id: string) => (id === "demo" ? "Основная ферма" : id);
 export const scenarioNames: Record<string, string> = {
   normal: "Обычные колебания",
   anomaly: "Устойчивые отклонения",

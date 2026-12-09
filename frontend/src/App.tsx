@@ -414,24 +414,19 @@ function Shell({ user, onLogout }: { user: Identity; onLogout: () => void }) {
             >
               <Icon name="menu" />
             </button>
-            <select
-              aria-label="Ферма"
-              value={farm}
-              onChange={(e) => setFarm(e.target.value)}
-            >
-              {user.farms.map((f) => (
-                <option key={f} value={f}>
-                  {farmName(f)}
-                </option>
-              ))}
-            </select>
-            <span
-              role="status"
-              title={connected ? "Поток подключён" : "Переподключение…"}
-              className={"connection " + (connected ? "online" : "")}
-            >
-              {connected ? "Поток подключён" : "Переподключение…"}
-            </span>
+            {user.farms.length > 1 && (
+              <select
+                aria-label="Ферма"
+                value={farm}
+                onChange={(e) => setFarm(e.target.value)}
+              >
+                {user.farms.map((f) => (
+                  <option key={f} value={f}>
+                    {farmName(f)}
+                  </option>
+                ))}
+              </select>
+            )}
             <div className="user">
               <span className="avatar">{user.username[0].toUpperCase()}</span>
               <span>

@@ -43,7 +43,7 @@ test("a real WebSocket reconnect reloads telemetry missed during the outage", as
   // Use an in-app link so the authenticated WebSocket survives navigation.
   await page.getByRole("link", { name: "Открыть монитор" }).click();
   await page.getByRole("link", { name: /COW-001/ }).click();
-  const connected = page.getByText("Поток подключён", { exact: true });
+  const socketState = () => page.evaluate(() => window.m7Socket?.readyState);
   const activity = page.locator("article.metric-card").filter({
     has: page.getByText("Активность", { exact: true }),
   });
@@ -52,14 +52,14 @@ test("a real WebSocket reconnect reloads telemetry missed during the outage", as
   // Drain the initial onopen refresh before creating a gap in delivery.
   const initialRefresh = page.waitForResponse(cowSnapshot);
   await page.evaluate(() => { window.m7BlockStream = false; });
-  await expect(connected).toBeVisible();
+  await expect.poll(socketState).toBe(1);
   expect((await initialRefresh).ok()).toBe(true);
 
   await page.evaluate(() => {
     window.m7BlockStream = true;
     window.m7Socket!.close();
   });
-  await expect(page.getByText("Переподключение…", { exact: true })).toBeVisible();
+  await expect.poll(socketState).toBe(3);
   const identity = await page.request.get("/api/v1/auth/me");
   const { csrf_token } = await identity.json();
   const started = await page.request.post("/api/v1/simulations", {
@@ -81,7 +81,7 @@ test("a real WebSocket reconnect reloads telemetry missed during the outage", as
 
   const refresh = page.waitForResponse(cowSnapshot);
   await page.evaluate(() => { window.m7BlockStream = false; });
-  await expect(connected).toBeVisible({ timeout: 25_000 });
+  await expect.poll(socketState, { timeout: 25_000 }).toBe(1);
   const refreshed = await refresh;
   expect(refreshed.ok()).toBe(true);
   expect((await refreshed.json()).latest.activity_index.value).toBe(savedValue);

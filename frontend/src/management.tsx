@@ -391,6 +391,7 @@ export function SimulationsPage({ farm, readings, connected }: {
           <div ref={formRef}>
             <h2>{edit ? "Изменение конфигурации" : "Новая симуляция"}</h2>
             <ValidatedForm
+              className="simulation-form"
               key={edit?.id || "new"}
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -464,13 +465,11 @@ export function SimulationsPage({ farm, readings, connected }: {
                     <option value="normal">Обычные колебания</option>
                     <option value="anomaly">Устойчивые отклонения</option>
                   </select>
-                  <small>При устойчивых отклонениях группа животных меняется каждый час активной симуляции.</small>
+                  <small>В сценарии отклонений группа меняется каждый час активной симуляции.</small>
                 </label>
               </div>
               <details className="advanced-settings">
-                <summary>
-                  Расширенные настройки: воспроизводимость и частоты
-                </summary>
+                <summary>Расширенные настройки</summary>
                 <div className="form-grid two-columns">
                   <label>
                     Начальное число генератора (seed)
@@ -482,9 +481,9 @@ export function SimulationsPage({ farm, readings, connected }: {
                       aria-describedby="simulation-seed-help"
                     />
                     <small id="simulation-seed-help">
-                      Задаёт последовательность случайных значений при создании запуска.
-                      При одинаковых настройках используйте то же число для повторения последовательности или другое целое число для её смены.
-                      Для нового запуска число выбирается случайно. У действующего запуска число фиксировано.
+                      {edit
+                        ? "У действующего запуска seed фиксирован."
+                        : "Повторите seed и настройки, чтобы воспроизвести последовательность."}
                     </small>
                   </label>
                   <label>
@@ -854,6 +853,7 @@ export function UsersPage({ user }: { user: Identity }) {
   const [saved, setSaved] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const client = useQueryClient();
+  const canChooseFarms = user.farms.length > 1;
   useEffect(() => {
     if (editing)
       requestAnimationFrame(() =>
@@ -870,9 +870,7 @@ export function UsersPage({ user }: { user: Identity }) {
     <>
       <div className="page-heading">
         <div>
-          <span className="eyebrow">ДОСТУП</span>
           <h1>Пользователи</h1>
-          <p>Роли и доступ к фермам.</p>
         </div>
       </div>
       <section className="panel">
@@ -899,8 +897,8 @@ export function UsersPage({ user }: { user: Identity }) {
                   username: f.get("username"),
                   password: f.get("password") || "",
                   role: f.get("role"),
-                  farms: f.getAll("farms"),
-                  active: f.get("active") === "on",
+                  farms: canChooseFarms ? f.getAll("farms") : editing?.farms ?? user.farms,
+                  active: editing?.active ?? true,
                 },
               );
               setEditing(undefined);
@@ -945,34 +943,27 @@ export function UsersPage({ user }: { user: Identity }) {
               </select>
             </label>
           </div>
-          <fieldset>
-            <legend>Доступ к фермам</legend>
-            <div className="actions">
-              {user.farms.map((f) => (
-                <label className="check" key={f}>
-                  <input
-                    type="checkbox"
-                    name="farms"
-                    value={f}
-                    defaultChecked={editing ? editing.farms.includes(f) : true}
-                  />
-                  {farmName(f)}
-                </label>
-              ))}
-              <label className="check">
-                <input
-                  type="checkbox"
-                  name="active"
-                  defaultChecked={editing?.active ?? true}
-                />
-                Активен
-              </label>
-            </div>
-          </fieldset>
+          {canChooseFarms && (
+            <fieldset>
+              <legend>Доступ к фермам</legend>
+              <div className="actions">
+                {user.farms.map((farm) => (
+                  <label className="check" key={farm}>
+                    <input
+                      type="checkbox"
+                      name="farms"
+                      value={farm}
+                      defaultChecked={editing ? editing.farms.includes(farm) : true}
+                    />
+                    {farmName(farm)}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
           {editing && (
             <p className="note">
-              Изменение роли, ферм или блокировка завершит действующие сессии
-              пользователя.
+              При изменении доступа действующие сессии пользователя завершатся.
             </p>
           )}
           <ErrorBox error={error} />
@@ -1002,11 +993,9 @@ export function UsersPage({ user }: { user: Identity }) {
             <div className="section-heading">
               <strong>{u.username}</strong>
               <span>
-                {u.role === "admin" ? "Администратор" : "Оператор"} ·{" "}
-                {u.active ? "Активен" : "Заблокирован"}
+                {u.role === "admin" ? "Администратор" : "Оператор"}
               </span>
             </div>
-            <p>Фермы: {u.farms.map(farmName).join(", ")}</p>
             <div className="actions">
               <button
                 onClick={() => {
