@@ -53,6 +53,7 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("GET /api/v1/cows/{id}", s.cow)
 	protected.HandleFunc("POST /api/v1/cows", s.saveCow)
 	protected.HandleFunc("PATCH /api/v1/cows/{id}", s.saveCow)
+	protected.HandleFunc("DELETE /api/v1/cows/{id}", s.removeCow)
 	protected.HandleFunc("GET /api/v1/metrics", s.metrics)
 	protected.HandleFunc("GET /api/v1/telemetry/latest", s.latest)
 	protected.HandleFunc("GET /api/v1/telemetry/history", s.history)

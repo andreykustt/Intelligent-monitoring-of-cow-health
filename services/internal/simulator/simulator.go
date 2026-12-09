@@ -76,7 +76,7 @@ func Run(ctx context.Context, db *pgxpool.Pool) {
 					}
 				}
 				if a.Cows == nil {
-					cr, e := db.Query(ctx, "SELECT id FROM cows WHERE farm_id=$1 ORDER BY id LIMIT $2", farm, a.Config.CowCount)
+					cr, e := db.Query(ctx, "SELECT id FROM cows WHERE farm_id=$1 AND removed_at IS NULL ORDER BY id LIMIT $2", farm, a.Config.CowCount)
 					if e == nil {
 						for cr.Next() {
 							var cow string
