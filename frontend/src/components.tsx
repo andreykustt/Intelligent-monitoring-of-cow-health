@@ -7,8 +7,11 @@ import {
   useState,
   type ComponentProps,
 } from "react";
-import { statusNames, type Point } from "./api";
+import { statusNames, type AlertRankingEntry, type Point } from "./api";
 const LazyChart = lazy(() => import("./chart"));
+const LazyAlertRankingChart = lazy(() =>
+  import("./chart").then(({ AlertRankingChart }) => ({ default: AlertRankingChart })),
+);
 export function Icon({ name, size = 20 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
     overview: (
@@ -188,6 +191,14 @@ export function Chart(props: {
   return (
     <Suspense fallback={<Loading>Загрузка графика…</Loading>}>
       <LazyChart {...props} />
+    </Suspense>
+  );
+}
+
+export function AlertRankingChart({ rows }: { rows: AlertRankingEntry[] }) {
+  return (
+    <Suspense fallback={<Loading>Загрузка графика…</Loading>}>
+      <LazyAlertRankingChart rows={rows} />
     </Suspense>
   );
 }

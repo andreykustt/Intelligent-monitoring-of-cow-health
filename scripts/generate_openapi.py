@@ -33,6 +33,7 @@ schemas = {
     "Simulation":obj({"id":S,"farm_id":S,"state":S,"config":ref("SimulationConfig"),"version":{"type":"integer"},"created_at":T,"progress":{"type":"object","additionalProperties":True}}),
     "User":obj({"id":S,"username":S,"role":{"type":"string","enum":["admin","operator"]},"active":{"type":"boolean"},"farms":arr(S)}),
     "Overview":obj({k:{"type":"integer"} for k in ["total","anomaly","no_anomaly","insufficient_data","with_data","alerts"]}),
+    "AlertRankingEntry":obj({"cow_id":S,"name":S,"count":{"type":"integer","minimum":1}}),
     "Error":obj({"error":obj({"code":S,"message":S,"details":{"type":"object","additionalProperties":True}})}),
     "Generic":{"type":"object","additionalProperties":True},
 }
@@ -66,6 +67,13 @@ def route(path, method, response="Generic", body=None, paged=False):
     paths.setdefault(path,{})[method]=op
 for p,res,page in [('/auth/me','Identity',False),('/cows','CowPage',True),('/cows/{id}','Cow',False),('/metrics','Generic',False),('/telemetry/latest','Generic',True),('/telemetry/history','Generic',False),('/cows/{id}/measurements','Generic',False),('/cows/{id}/predictions','Generic',True),('/cows/{id}/health-summary','ManualRecordPage',True),('/alerts','AlertPage',True),('/alerts/{id}','Generic',False),('/simulations','SimulationPage',True),('/simulations/{id}','Simulation',False),('/users','UserPage',True),('/analytics/overview','Overview',False),('/analytics/{metric}','Generic',False)]:
     route(p,'get',res,paged=page)
+route('/analytics/alert-ranking','get')
+ranking = paths['/analytics/alert-ranking']['get']
+ranking['parameters'] = [
+    {"name":"farm_id","in":"query","schema":S},
+    {"name":"period","in":"query","schema":{"type":"string","enum":["24h","7d","30d"],"default":"24h"}},
+]
+ranking['responses']['200']['content']['application/json']['schema'] = arr(ref('AlertRankingEntry'))
 for p,body in [('/auth/login','Login'),('/auth/logout',None),('/cows','CowInput'),('/simulations','Generic'),('/users','Generic'),('/users/{id}/password','Generic'),('/alerts/{id}/acknowledge','Generic'),('/alerts/{id}/resolve','Generic')]:
     route(p,'post',body=body)
 for p,b in [('/cows/{id}','CowInput'),('/users/{id}','Generic'),('/simulations/{id}/config','SimulationConfig')]:

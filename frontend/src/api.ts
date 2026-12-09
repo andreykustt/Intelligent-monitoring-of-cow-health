@@ -9,6 +9,7 @@ export type Simulation = components["schemas"]["Simulation"];
 export type SimConfig = components["schemas"]["SimulationConfig"];
 export type User = components["schemas"]["User"];
 export type Overview = components["schemas"]["Overview"];
+export type AlertRankingEntry = components["schemas"]["AlertRankingEntry"];
 export type Page<T> = {
   items: T[];
   page: number;

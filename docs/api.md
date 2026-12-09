@@ -16,6 +16,7 @@ Base: `/api/v1`. JSON, UTC ISO 8601 timestamps, pagination and typed errors. Coo
 | GET | `/telemetry/latest` | latest per cow/metric; paging/filtering |
 | GET | `/telemetry/history` | server-side time window and downsampling |
 | GET | `/analytics/overview` | herd overview |
+| GET | `/analytics/alert-ranking` | 10 cows with the most alerts created in the selected period |
 | GET | `/analytics/{metric}` | aggregated bins by date, farm, cow group |
 | GET | `/alerts` | paginated alerts |
 | POST | `/alerts/{id}/acknowledge` | acknowledge with optional note, accepts `{}` |
@@ -56,6 +57,7 @@ Machine-readable contract: `docs/openapi.json`; deterministic builder: `python3 
 - `GET /simulations` lists runs. `POST /simulations` takes `{farm_id,config}` and returns 202 `{id,state}`; actions return 202 after command storage, actual state changes asynchronously. PATCH config takes a complete configuration; cow_count and mode cannot change live. Replay is a bounded inline array of 1–1000 `{cow_id,metric_type,value,recorded_at}` records, playback_speed in (0,100]. No file upload.
 - Login requires the configured Origin and sets an HttpOnly SameSite=Strict session cookie. `/auth/me` returns `{id,username,role,csrf_token,farms}`. Every authenticated mutation requires `X-CSRF-Token` plus matching Origin. Session lifetime 12 hours; Secure cookie configurable for HTTPS.
 - `GET /alerts/{id}` includes prediction and action history. For newly stored anomalies, `prediction.metric_summary` contains the mean, population standard deviation, and slope per minute of each metric used by the model. Older predictions may have a null summary. The summary describes the analysis inputs, with no per-metric attribution.
+- `GET /analytics/alert-ranking` accepts `period=24h|7d|30d` (default `24h`) and optional `farm_id`. Periods are rolling windows of 24, 168 or 720 hours. The lower bound is inclusive and the server's query start time is exclusive. It returns up to 10 entries `{cow_id,name,count}` sorted by descending count and ascending cow ID. Each alert is counted once by `created_at`, including resolved alerts. The query is scoped to the session's farms; an inaccessible farm or no matching alerts returns `[]`. An unsupported period returns 422.
 - `POST /alerts/resolve-all` takes `{farm_id}` for a farm assigned to the authenticated admin or operator. It closes open and acknowledged alerts across all pages and filters, records a resolve action and publishes an update via outbox for each closed alert, and returns `{resolved_count}`. Already resolved alerts are skipped and later arrivals can require a new action.
 - `PATCH /users/{id}` changes role, active and full farm list; `POST /users/{id}/password` takes `{password}` and revokes sessions. Scope changes also revoke sessions. Last active admin cannot be disabled.
 - Manual POST bodies use `{cow_id,observed_at,payload}`; `observed_at` is the unified API name for actual measurement/sample/inspection time, distinct from created_at. `Idempotency-Key` is required. Reuse for another payload returns 409.
