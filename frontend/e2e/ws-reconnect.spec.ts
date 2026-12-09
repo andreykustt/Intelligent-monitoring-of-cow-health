@@ -62,24 +62,21 @@ test("a real WebSocket reconnect reloads telemetry missed during the outage", as
   await expect(page.getByText("Переподключение…", { exact: true })).toBeVisible();
   const identity = await page.request.get("/api/v1/auth/me");
   const { csrf_token } = await identity.json();
-  const reading = {
-    cow_id: "COW-001", metric_type: "activity_index", value: 0.73,
-    recorded_at: new Date(Date.now() - 120_000).toISOString(),
-  };
   const started = await page.request.post("/api/v1/simulations", {
     headers: { Origin: origin, "X-CSRF-Token": csrf_token },
     data: { farm_id: "demo", config: {
-      cow_count: 1, metrics_enabled: [reading.metric_type],
-      interval_ms_by_metric: { activity_index: 5000 },
-      duration_seconds: 20, mode: "replay", scenario: "normal", seed: 42,
-      playback_speed: 1, replay: [reading],
+      cow_count: 1, metrics_enabled: ["activity_index"],
+      interval_ms_by_metric: { activity_index: 60000 },
+      duration_seconds: 20, mode: "synthetic", scenario: "normal", seed: 42,
     } },
   });
   expect(started.status()).toBe(202);
+  let savedValue: number | undefined;
   await expect.poll(async () => {
     const snapshot = await page.request.get("/api/v1/cows/COW-001");
-    return (await snapshot.json()).latest?.activity_index?.value;
-  }, { timeout: 15_000 }).toBe(0.73);
+    savedValue = (await snapshot.json()).latest?.activity_index?.value;
+    return savedValue;
+  }, { timeout: 15_000 }).toBeDefined();
   await expect(activity).toContainText("Нет показаний");
 
   const refresh = page.waitForResponse(cowSnapshot);
@@ -87,6 +84,6 @@ test("a real WebSocket reconnect reloads telemetry missed during the outage", as
   await expect(connected).toBeVisible({ timeout: 25_000 });
   const refreshed = await refresh;
   expect(refreshed.ok()).toBe(true);
-  expect((await refreshed.json()).latest.activity_index.value).toBe(0.73);
-  await expect(activity).toContainText("0,73");
+  expect((await refreshed.json()).latest.activity_index.value).toBe(savedValue);
+  await expect(activity).not.toContainText("Нет показаний");
 });

@@ -800,6 +800,19 @@ export interface components {
             };
             duration_seconds: number;
             /** @enum {string} */
+            mode: "synthetic";
+            /** @enum {string} */
+            scenario: "normal" | "anomaly";
+            seed: number;
+        };
+        StoredSimulationConfig: {
+            cow_count: number;
+            metrics_enabled: string[];
+            interval_ms_by_metric: {
+                [key: string]: number;
+            };
+            duration_seconds: number;
+            /** @enum {string} */
             mode: "synthetic" | "replay";
             playback_speed?: number;
             /** @enum {string} */
@@ -811,13 +824,13 @@ export interface components {
                 value: number;
                 /** Format: date-time */
                 recorded_at: string;
-            }[];
+            }[] | null;
         };
         Simulation: {
             id: string;
             farm_id: string;
             state: string;
-            config: components["schemas"]["SimulationConfig"];
+            config: components["schemas"]["StoredSimulationConfig"];
             version: number;
             /** Format: date-time */
             created_at: string;

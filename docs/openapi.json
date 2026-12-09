@@ -7842,6 +7842,54 @@
           "mode": {
             "type": "string",
             "enum": [
+              "synthetic"
+            ]
+          },
+          "scenario": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "anomaly"
+            ]
+          },
+          "seed": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cow_count",
+          "metrics_enabled",
+          "interval_ms_by_metric",
+          "duration_seconds",
+          "mode",
+          "scenario",
+          "seed"
+        ]
+      },
+      "StoredSimulationConfig": {
+        "type": "object",
+        "properties": {
+          "cow_count": {
+            "type": "integer"
+          },
+          "metrics_enabled": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "interval_ms_by_metric": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "duration_seconds": {
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
               "synthetic",
               "replay"
             ]
@@ -7885,7 +7933,8 @@
                 "value",
                 "recorded_at"
               ]
-            }
+            },
+            "nullable": true
           }
         },
         "required": [
@@ -7911,7 +7960,7 @@
             "type": "string"
           },
           "config": {
-            "$ref": "#/components/schemas/SimulationConfig"
+            "$ref": "#/components/schemas/StoredSimulationConfig"
           },
           "version": {
             "type": "integer"
