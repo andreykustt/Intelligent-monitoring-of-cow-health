@@ -1,7 +1,8 @@
-# Data definitions & provenance
+# Форматы и происхождение данных
 
-## Automatic telemetry (simulator only in MVP)
-Envelope (UTC ISO 8601; `recorded_at` may be in the historical past):
+## Автоматическая телеметрия (в MVP — только симулятор)
+Формат события (UTC ISO 8601; `recorded_at` может обозначать время в прошлом):
+
 ```json
 {
   "schema_version": 1,
@@ -14,40 +15,41 @@ Envelope (UTC ISO 8601; `recorded_at` may be in the historical past):
   "value": 38.6
 }
 ```
-One event = one scalar reading. Batch HTTP ingestion may group events; each retains own `event_id`. Deduplicate by ID. Preserve `received_at` on ingest/storage. Explicitly separate simulator source `synthetic` vs `replay`.
 
-| Key | Unit | Description |
+Одно событие соответствует одному числовому измерению. Пакетный HTTP-приём позволяет объединять события; каждое сохраняет собственный `event_id`. Дубликаты исключаются по идентификатору. При приёме и хранении сохраняется `received_at`. Источники `synthetic` (синтетические данные) и `replay` (воспроизведение истории) разделяются явно.
+
+| Ключ | Единица измерения | Описание |
 |---|---|---|
-| `body_temperature_c` | °C | Simulated body temperature |
-| `respiratory_rate_bpm` | breaths/min | Breathing rate; `bpm` refers to breaths here |
-| `heart_rate_bpm` | beats/min | Pulse |
-| `activity_index` | 0–1 (defined index) | Relative activity, algorithm documented |
-| `steps_per_min` | steps/min | Movement |
-| `rumen_ph` | pH | Rumen pH |
-| `rumination_min_1h` | min per preceding hour | Rumination duration |
-| `feed_intake_kg_1h` | kg per preceding hour | Food intake |
-| `water_intake_l_1h` | L per preceding hour | Water intake |
+| `body_temperature_c` | °C | Имитируемая температура тела |
+| `respiratory_rate_bpm` | дыханий/мин | Частота дыхания; `bpm` здесь означает число дыханий |
+| `heart_rate_bpm` | ударов/мин | Пульс |
+| `activity_index` | 0–1 (заданный индекс) | Относительная активность; алгоритм документируется |
+| `steps_per_min` | шагов/мин | Движение |
+| `rumen_ph` | pH | Кислотность рубца |
+| `rumination_min_1h` | мин за предшествующий час | Продолжительность жвачки |
+| `feed_intake_kg_1h` | кг за предшествующий час | Потребление корма |
+| `water_intake_l_1h` | л за предшествующий час | Потребление воды |
 
-All simulator frequencies and value ranges are configurable, bounded, and documented; reference distributions must not be represented as medical norms. For hourly-window metrics, timestamps specify window end. A metric can be missing/stale independently.
+Частоты и диапазоны значений симулятора настраиваются в установленных пределах и документируются; исходные распределения не должны представляться медицинскими нормами. Для часовых метрик временная метка соответствует концу окна. Отдельная метрика может отсутствовать или устаревать независимо от остальных.
 
-## Manual forms (not automatically sampled)
-- `milking`: `measured_at`, yield (L), flow (L/min), milk temperature (°C), conductivity per udder quarter (mS/cm), optional live weight (kg) if measured then.
-- `visual_inspection`: observed_at, appetite category, gait category, general-condition category, free text.
-- `laboratory_result`: sample_at, analysis type, one or more parameter keys and units; e.g., BHB (mmol/L), calcium (mmol/L), SCC (cells/mL), fat/protein/lactose (%); don't mix unrelated tests in one required-field form.
-- `body_condition`: observed_at, BCS score with specified scale, hoof assessment.
-- `veterinary_examination`: observed_at, rectal temp (°C, optional), reproductive status, notes.
+## Формы ручного ввода (не измеряются автоматически)
+- `milking`: `measured_at`, удой (л), скорость потока (л/мин), температура молока (°C), электропроводность по четвертям вымени (мСм/см), необязательная живая масса (кг), если измерена в этот момент.
+- `visual_inspection`: observed_at, категории аппетита, походки и общего состояния, произвольный текст.
+- `laboratory_result`: sample_at, вид анализа, один или несколько ключей параметров и единиц измерения; например, BHB (ммоль/л), кальций (ммоль/л), SCC (клеток/мл), жир/белок/лактоза (%). Несвязанные анализы не следует объединять в одну форму с обязательными полями.
+- `body_condition`: observed_at, оценка упитанности BCS по установленной шкале, оценка состояния копыт.
+- `veterinary_examination`: observed_at, ректальная температура (°C, необязательно), репродуктивный статус, заметки.
 
-Persist `measured_at`/`observed_at` vs `created_at`, `created_by`, correction audit and provenance. Manual entries may be backdated; do not rewrite earlier ML outcomes silently. No clinical diagnosis is inferred from synthetic telemetry.
+Хранятся раздельно `measured_at`/`observed_at` и `created_at`, а также `created_by`, история исправлений и происхождение записи. Ручные записи могут относиться к прошлому; предыдущие результаты ML нельзя изменять без явного уведомления. Клинический диагноз не выводится из синтетической телеметрии.
 
-## Simulation configuration
+## Конфигурация симуляции
 - `cow_count`, `metrics_enabled`, `interval_ms_by_metric`, `duration_seconds`, `mode: synthetic`, `scenario: normal|anomaly`, `seed`.
-- Distinguish number of cows, number of sensors, readings per sensor, HTTP request rate, and broker event rate.
-- States `created`, `starting`, `running`, `paused`, `completed`, `stopped`, `failed`. Commands idempotent/versioned.
+- Различаются число коров, число датчиков, количество измерений на датчик, частота HTTP-запросов и частота событий брокера.
+- Состояния: `created`, `starting`, `running`, `paused`, `completed`, `stopped`, `failed`. Команды идемпотентны и версионируются.
 
-## Implementation additions
+## Уточнения реализованного контракта
 
-Telemetry requires `source: synthetic|replay` explicitly. Ingest sets received_at in UTC before publication and overwrites any client-supplied arrival time. Retries retain event_id; a previously stored duplicate preserves its original received_at. Sensor IDs in v1 are `<cow_id>:<metric_type>`. The worker validates registration and farm relationship to simulation; invalid foreign references go to DLQ. Ingest performs envelope/technical-range validation without writing or querying PostgreSQL; 202 is broker acceptance, not storage validation/commit.
+Телеметрия обязательно содержит явный `source: synthetic|replay`. Сервис приёма устанавливает `received_at` в UTC до публикации и перезаписывает время поступления, переданное клиентом. При повторной отправке сохраняется event_id; ранее сохранённый дубликат сохраняет первоначальный received_at. Идентификаторы датчиков в v1 имеют формат `<cow_id>:<metric_type>`. Обработчик проверяет регистрацию и принадлежность к ферме симуляции; события с некорректными внешними ссылками направляются в DLQ. Сервис приёма проверяет формат и технические диапазоны, не обращаясь к PostgreSQL; код 202 означает приём брокером, а не проверку при сохранении или фиксацию транзакции.
 
-Manual API uses observed_at consistently for all kinds; UI labels it as measurement/sample/inspection time. Payload fields and units are specified in api.md. Audit preserves original created_by and created_at; each revision stores its own actor/time/reason. BCS uses scale 1–5 step .25. Hourly telemetry remains synthetic scalar windows; activity is a generated dimensionless value in [0,1], not an estimate computed from real accelerometers.
+API ручных записей использует observed_at для всех видов записей; в интерфейсе поле подписывается как время измерения, взятия пробы или осмотра. Поля и единицы полезной нагрузки описаны в [api.md](api.md). Аудит сохраняет исходные created_by и created_at; каждая ревизия хранит собственного автора, время и причину изменения. Шкала BCS — от 1 до 5 с шагом 0,25. Часовые показатели телеметрии остаются синтетическими скалярными значениями за окно; активность представляет собой генерируемое безразмерное значение в диапазоне [0,1], а не оценку по реальному акселерометру.
 
-Simulator defaults: 200 registered cows, all 9 metrics, 5000ms each, duration 7200s. The UI picks a random seed for each new run. Enter a specific seed to reproduce animal selection and the noise sequence. Technical intervals 1000–3600000ms, max 1000 cows, max 24h duration. Synthetic bases: temperature 38.6, pulse 65, respiration 25, activity .5, steps 12, pH 6.4, rumination 25, feed 2, water 4; Each run tracks the previous synthetic value per cow and metric. Each sample moves toward its scenario target with seeded Gaussian noise and a hard step limit of 1.25% of the metric base (0.05 °C for temperature). These values are demo settings, not medical norms. The anomaly scenario changes temperature, pulse and activity targets for a random group of 10% of the participating cows, rounded up. Each hour of active run time selects a new group that excludes the preceding group if there is more than one participating cow. Membership is shared across metrics. Existing measurements move gradually toward the new targets. The normal scenario uses the base targets for all cows. Per-metric frequency is configurable; distribution customization via UI is deferred.
+Настройки симулятора по умолчанию: 200 зарегистрированных коров, все 9 метрик, интервал каждой 5000 мс, продолжительность 7200 с. Интерфейс выбирает случайное начальное значение генератора (seed) для каждого нового запуска. Конкретный seed позволяет воспроизвести выбор животных и последовательность шума. Технические интервалы: 1000–3600000 мс, до 1000 коров, продолжительность до 24 ч. Базовые синтетические значения: температура 38,6, пульс 65, дыхание 25, активность 0,5, шаги 12, pH 6,4, жвачка 25, корм 2, вода 4. Каждый запуск хранит предыдущее синтетическое значение для каждой коровы и метрики. Каждое измерение приближается к целевому значению сценария с гауссовым шумом, зависящим от seed, и жёстким ограничением шага в 1,25% от базового значения метрики (0,05 °C для температуры). Эти значения — настройки демонстрации, а не медицинские нормы. Сценарий аномалий меняет целевые значения температуры, пульса и активности для случайной группы из 10% участвующих коров с округлением вверх. Каждый час активного времени запуска выбирается новая группа, исключающая предыдущую, если в запуске участвует более одной коровы. Состав группы общий для всех метрик. Текущие измерения постепенно приближаются к новым целевым значениям. В обычном сценарии для всех коров используются базовые цели. Частота каждой метрики настраивается; настройка распределений через интерфейс отложена.
