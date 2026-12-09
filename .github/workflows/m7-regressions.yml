@@ -1,0 +1,35 @@
+name: M7 regressions
+on:
+  pull_request:
+    paths:
+      - .github/workflows/m7-regressions.yml
+      - scripts/check_m7.py
+      - frontend/e2e/ws-reconnect.spec.ts
+      - frontend/src/App.tsx
+      - services/internal/simulator/**
+      - services/internal/analyzer/**
+      - services/ml-service/**
+
+jobs:
+  regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [replay, ml-recovery, ws]
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.case == 'ws'
+        uses: actions/setup-node@v4
+        with: {node-version: '22', cache: npm, cache-dependency-path: frontend/package-lock.json}
+      - if: matrix.case == 'ws'
+        working-directory: frontend
+        run: npm ci && npx playwright install --with-deps chromium
+      - run: python3 scripts/check_m7.py ${{ matrix.case }}
+  normal-demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/check_m7.py normal
