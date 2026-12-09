@@ -1,39 +1,40 @@
-# Architecture (MVP)
+# Архитектура системы (MVP)
 
-## Components
-- React SPA -> Nginx -> Go `api-service` (REST, session auth, role checks, WebSocket).
-- Go `sensor-simulator` generates synthetic telemetry at configurable rates.
-- Go `ingest-service` validates incoming events and publishes to RabbitMQ with confirms.
-- Go `data-worker` consumes telemetry, stores historical and latest measurements in PostgreSQL, emits committed events through an outbox.
-- Go `ml-analyzer` builds windowed features and invokes Python `ml-service` via FastAPI; saves predictions and creates/deduplicates alerts.
-- `api-service` subscribes to committed events and broadcasts scoped, batched updates over WebSocket.
-- Manual measurements flow React -> Go API -> PostgreSQL -> async analysis event, not via the simulator.
+## Компоненты
+- Одностраничное приложение React → Nginx → сервис `api-service` на Go (REST, сессионная авторизация, проверка ролей, WebSocket).
+- Сервис `sensor-simulator` на Go генерирует синтетическую телеметрию с настраиваемой частотой.
+- Сервис `ingest-service` на Go проверяет входящие события и публикует их в RabbitMQ с подтверждением приёма брокером.
+- Сервис `data-worker` на Go получает телеметрию из очереди, сохраняет историю и последние измерения в PostgreSQL, публикует события о зафиксированных изменениях через механизм outbox.
+- Сервис `ml-analyzer` на Go формирует признаки по временным окнам и обращается к Python-сервису `ml-service` через FastAPI; сохраняет результаты анализа, создаёт предупреждения и предотвращает их дублирование.
+- `api-service` подписывается на события о зафиксированных изменениях и передаёт по WebSocket пакетные обновления в пределах разрешённой области доступа.
+- Ручные измерения передаются по цепочке React → Go API → PostgreSQL → асинхронное событие анализа, минуя симулятор.
 
-## Service boundaries
-| Service | Writes | Reads / calls |
+## Границы ответственности сервисов
+
+| Сервис | Что записывает | Что читает / с чем взаимодействует |
 |---|---|---|
-| api-service | users/sessions, animals, manual records, alert actions, simulations/commands | Postgres, RabbitMQ, WS clients |
-| sensor-simulator | telemetry events (HTTP) | simulation commands / config |
-| ingest-service | broker messages | HTTP sensor input |
-| data-worker | sensor history, latest state, outbox | RabbitMQ |
-| ml-analyzer | predictions, alerts, outbox | Postgres windows, Python ML service |
-| ml-service | no DB writes in MVP | HTTP inference from analyzer |
+| `api-service` | Пользователи, сессии, животные, ручные записи, действия с предупреждениями, симуляции и команды | PostgreSQL, RabbitMQ, клиенты WebSocket |
+| `sensor-simulator` | События телеметрии (HTTP) | Команды и конфигурация симуляции |
+| `ingest-service` | Сообщения в брокере | Входящие показания по HTTP |
+| `data-worker` | История измерений, последние значения, outbox | RabbitMQ |
+| `ml-analyzer` | Результаты анализа, предупреждения, outbox | Временные окна из PostgreSQL, Python-сервис ML |
+| `ml-service` | Не записывает данные в БД в рамках MVP | HTTP-запросы на анализ от `ml-analyzer` |
 
-All services may share one PostgreSQL deployment in MVP, but each writes only its owned tables. Schema migration ownership is explicit. Keep RabbitMQ event envelopes versioned. Request processing must not wait on ML.
+В рамках MVP все сервисы могут использовать один экземпляр PostgreSQL, но каждый записывает данные только в таблицы, за которые отвечает. Ответственность за миграции схемы определяется явно. Форматы событий RabbitMQ версионируются. Обработка входящих запросов не должна ожидать завершения ML-анализа.
 
-## Telemetry delivery
-1. Simulator POSTs batch/event to ingest (auth, schema, rate limits).
-2. Ingest publishes persistent message and waits for broker confirm; 202 means accepted by broker only.
-3. Worker consumes, commits measurement and outbox row in one DB transaction; dedupe by `event_id`; ACK only after commit.
-4. Outbox publisher emits `telemetry.saved.v1`; API hub receives and updates subscribed browsers.
-5. Analyzer schedules analysis by cow and time window, independent of ingestion, and persists prediction/alert.
-6. API broadcasts `prediction.created.v1` / `alert.created.v1` after commit.
+## Передача телеметрии
+1. Симулятор отправляет отдельное событие или пакет событий методом POST в `ingest-service` (авторизация, проверка схемы, ограничения частоты запросов).
+2. Сервис приёма публикует сохраняемое сообщение и ожидает подтверждения брокера. Код 202 означает только приём брокером, а не сохранение в БД.
+3. Обработчик получает сообщение, сохраняет измерение и строку outbox в одной транзакции БД; дубликаты исключаются по `event_id`. Подтверждение обработки (ACK) отправляется только после фиксации транзакции.
+4. Механизм outbox публикует `telemetry.saved.v1`; API получает событие и обновляет данные в подписанных браузерах.
+5. Анализатор независимо от приёма данных планирует анализ по животному и временному окну, сохраняет результат и при необходимости предупреждение.
+6. После фиксации изменений API рассылает `prediction.created.v1` / `alert.created.v1`.
 
-## Failure behavior
-- ML down: telemetry storage unaffected; queue analysis work/retry boundedly, expose status `pending` or `insufficient_data`.
-- Broker down: ingest returns failure/backpressure, never claims accepted; simulator retries idempotently.
-- WebSocket down: clients refetch snapshots on reconnect; no claim of guaranteed browser delivery.
-- Out-of-order events: history stores `recorded_at`; latest state only updated by newer observation.
+## Поведение при сбоях
+- Недоступен ML-сервис: хранение телеметрии продолжается; задания анализа ставятся в очередь и повторяются с установленными ограничениями, отображается статус `pending` или `insufficient_data`.
+- Недоступен брокер: сервис приёма возвращает ошибку или ограничивает приём, не сообщает об успешном принятии; симулятор повторяет запросы идемпотентно.
+- Разрыв WebSocket: после восстановления соединения клиенты повторно запрашивают актуальный снимок данных; гарантированная доставка событий до браузера не заявляется.
+- Нарушение порядка поступления событий: история сохраняет `recorded_at`, а последнее значение обновляется только более новым измерением.
 
-## Identity
-Only `admin` and `operator`. Server enforces role and farm scope on REST and WS. Admin manages users/animals/simulation. Operator views data, adds/corrects manual measurements, acknowledges/resolves alerts. Server-side sessions in Postgres and secure HttpOnly cookies.
+## Авторизация и права доступа
+Предусмотрены только роли `admin` и `operator`. Сервер проверяет роль и область доступа к фермам в REST API и WebSocket. Администратор управляет пользователями, животными и симуляциями. Оператор просматривает данные, добавляет и исправляет ручные измерения, подтверждает и закрывает предупреждения. Сессии хранятся на сервере в PostgreSQL; используются защищённые HttpOnly-cookie.
