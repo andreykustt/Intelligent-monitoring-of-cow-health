@@ -60,6 +60,7 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("GET /api/v1/cows/{id}/predictions", s.predictions)
 	protected.HandleFunc("GET /api/v1/cows/{id}/health-summary", s.timeline)
 	protected.HandleFunc("GET /api/v1/analytics/overview", s.overview)
+	protected.HandleFunc("GET /api/v1/analytics/alert-ranking", s.alertRanking)
 	protected.HandleFunc("GET /api/v1/analytics/{metric}", s.history)
 	protected.HandleFunc("GET /api/v1/alerts", s.alerts)
 	protected.HandleFunc("GET /api/v1/alerts/{id}", s.alert)
