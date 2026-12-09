@@ -1,29 +1,29 @@
-# ML scope and validity
+# Область применения и достоверность ML
 
-## MVP goal
-Detect unusual patterns in cow telemetry. The educational deployment uses synthetic time series. Real, legally reusable open datasets can support a separate evaluation with documented provenance.
+## Цель MVP
+Выявление нетипичных закономерностей в телеметрии коров. В учебном развёртывании используются синтетические временные ряды. Реальные открытые наборы данных, допускающие законное повторное использование, могут применяться для отдельной оценки с документированием происхождения данных.
 
-## Offline workflow
-1. Record dataset URL, license, columns, animal count, timestamp coverage, missingness in dataset card.
-2. Inspect per-cow time series and temporal resolution; choose ONLY genuinely present features.
-3. Aggregate windows and build per-animal baselines carefully; store feature schema and missing-data behavior.
-4. Split by time and, where possible, animal; prevent overlapping window leakage.
-5. Evaluate anomalous pattern detection on held-out data; report limitations, false alerts, reproducibility.
-6. Export a versioned preprocessing+model artifact from trusted training pipeline.
+## Процесс офлайн-обучения
+1. Зафиксировать в карточке набора данных его URL, лицензию, столбцы, количество животных, охват по времени и наличие пропусков.
+2. Изучить временные ряды по каждой корове и их временное разрешение; выбирать ТОЛЬКО действительно имеющиеся признаки.
+3. Агрегировать данные по окнам и тщательно формировать индивидуальные базовые показатели животных; сохранять схему признаков и правила обработки отсутствующих данных.
+4. Разделять данные по времени и, по возможности, по животным; предотвращать утечку данных через перекрывающиеся окна.
+5. Оценивать выявление аномальных закономерностей на отложенных данных; описывать ограничения, ложные тревоги и воспроизводимость.
+6. Экспортировать версионированный артефакт предобработки и модели из доверенного конвейера обучения.
 
-## Inference workflow
-- Go `ml-analyzer` schedules analysis independently from ingest, computes valid windows, sends versioned feature payload to Python `/predict`.
-- Python returns one of `anomaly`, `no_anomaly`, `insufficient_data`. Score is NOT probability of illness.
-- Manual lab/milking data initially contributes to trend/rule analysis, not automatically to the trained model; introduce a multimodal model only if adequate aligned data exists.
-- Validate data freshness: do not merge a two-week-old lab result with current vitals as if simultaneous.
-- Repeated unusual readings should update/dedupe alerts rather than emit endless new ones.
-- Track evaluation and model version in docs; never promise predefined accuracy without evidence.
+## Процесс применения модели
+- Go-сервис `ml-analyzer` планирует анализ независимо от приёма телеметрии, рассчитывает признаки по пригодным окнам и отправляет версионированный набор признаков в Python-сервис `/predict`.
+- Python возвращает один из статусов: `anomaly`, `no_anomaly`, `insufficient_data`. Оценка НЕ является вероятностью заболевания.
+- Ручные лабораторные записи и записи доения первоначально используются для анализа тенденций и правил, а не автоматически передаются обученной модели; мультимодальную модель следует вводить только при наличии достаточных согласованных по времени данных.
+- Проверять актуальность данных: не объединять лабораторный результат двухнедельной давности с текущими жизненными показателями так, будто они получены одновременно.
+- Повторные нетипичные показания должны обновлять существующие предупреждения с устранением дубликатов, а не создавать бесконечный поток новых предупреждений.
+- Фиксировать результаты оценки и версию модели в документации; не обещать заранее заданную точность без подтверждения.
 
 ## Модель в сервисе
 
 `synthetic-lof-v1` — `StandardScaler` и Local Outlier Factor с 35 соседями и `novelty=True`. При сборке ML-образа `train.py` обучает модель офлайн и сохраняет модель, предобработку, версию схемы и порог. FastAPI загружает этот артефакт при старте. Версию можно проверить через `/health/ready`, свежий результат с ней виден в журнале наблюдений коровы.
 
-Schema 1 features, ordered: mean/stddev/linear slope per minute for body_temperature_c, heart_rate_bpm, activity_index. Analyzer aggregates each metric into minute means over the preceding 60 minutes; each needs at least 48 covered minute bins. Five-minute window ends; absent features produce insufficient_data. Late manual records do not rewrite prior predictions. ML outages leave durable jobs pending with bounded 30s retry delay.
+Признаки схемы 1 в установленном порядке: среднее, стандартное отклонение и наклон линейного тренда в расчёте на минуту для body_temperature_c, heart_rate_bpm, activity_index. Анализатор агрегирует каждую метрику в минутные средние за предшествующие 60 минут; для каждой требуется не менее 48 минутных интервалов с данными. Концы окон следуют с шагом 5 минут; отсутствие признаков приводит к `insufficient_data`. Поздно внесённые ручные записи не изменяют предыдущие прогнозы. При недоступности ML задания сохраняются в ожидании выполнения, с ограниченной задержкой повторной попытки в 30 с.
 
 Оценка в `/predict` — разница между оценкой LOF и порогом, подобранным на валидации. Положительное значение соответствует `anomaly`, ноль или отрицательное — `no_anomaly`. Сравнивать величины оценок имеет смысл внутри одной версии модели. `synthetic-iforest-v1` остаётся исходной моделью в эксперименте и версией ранее сохранённых результатов.
 
