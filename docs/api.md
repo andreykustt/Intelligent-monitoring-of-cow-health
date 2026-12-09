@@ -40,6 +40,7 @@ Base: `/api/v1`. JSON, UTC ISO 8601 timestamps, pagination and typed errors. Coo
 Use consistent error: `{ "error": {"code":"VALIDATION_ERROR","message":"...","details":{}} }`. Validate filter/sort allowlists, date ranges and maximum page/window sizes server-side. Manual edit should create an auditable revision, not erase originals.
 
 ## WebSocket
+`GET /api/v1/stream` closes the connection if the session has been revoked or its role or farm scope has changed. The server checks authorization before sending each nonempty batch and periodically while idle.
 `GET /api/v1/stream` (upgrade, session auth, origin validation, farm scope). Initial data comes from REST. Client subscribes with permitted filters; server emits batched `telemetry.update.v1`, `cow.status_changed.v1`, `alert.created.v1`, `simulation.status_changed.v1`. Event envelope: `type`, `event_id`, `occurred_at`, `data`. Client reconnects with exponential backoff and REST snapshot refresh. WS is best-effort and not an authoritative history source.
 
 ## Internal contracts

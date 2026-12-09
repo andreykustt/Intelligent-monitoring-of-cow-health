@@ -51,8 +51,13 @@ class Client:
             lines.append('data = '+json.dumps(json.dumps(body)))
         result = subprocess.run(['curl','--config','-'], input='\n'.join(lines)+'\n', text=True, capture_output=True, check=True)
         raw,status = result.stdout.rsplit('\n',1)
-        data = json.loads(raw)
-        assert int(status) == expected, (method,path,status,data)
+        assert int(status) == expected, (method, path, status, expected)
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            if expected not in (404, 405):
+                raise RuntimeError(f'{method} {path}: expected a JSON response') from None
+            data = raw
         return data
     def login(self, role):
         self.call('/auth/login', 'POST', {'username':role, 'password':env[role.upper()+'_PASSWORD']})

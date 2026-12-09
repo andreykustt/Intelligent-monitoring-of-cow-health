@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"cowhealth/internal/platform"
 	"encoding/json"
 	"github.com/gorilla/websocket"
@@ -60,6 +61,13 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	defer tick.Stop()
 	authTick := time.NewTicker(15 * time.Second)
 	defer authTick.Stop()
+	initial := who(r)
+	sessionValid := func() bool {
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		current, err := s.session(r.WithContext(ctx))
+		return err == nil && current.Role == initial.Role && sameFarms(current.Farms, initial.Farms)
+	}
 	batch := []json.RawMessage{}
 	for {
 		select {
@@ -92,6 +100,9 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 			}
 		case <-tick.C:
 			if len(batch) > 0 {
+				if !sessionValid() {
+					return
+				}
 				_ = ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
 				if ws.WriteJSON(batch) != nil {
 					return
@@ -99,9 +110,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 				batch = batch[:0]
 			}
 		case <-authTick.C:
-			current, e := s.session(r)
-			old := who(r)
-			if e != nil || current.Role != old.Role || !sameFarms(current.Farms, old.Farms) {
+			if !sessionValid() {
 				return
 			}
 			if ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)) != nil {
