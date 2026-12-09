@@ -4,12 +4,24 @@ on:
     paths:
       - scripts/load_check.py
       - scripts/run_stack_check.py
+      - scripts/load_stream.py
+      - scripts/requirements-load.txt
+      - scripts/test_load_stream.py
       - .github/workflows/load-check.yml
 
 jobs:
-  baseline:
+  load:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        cows: [200, 1000]
     steps:
       - uses: actions/checkout@v4
-      - run: python3 scripts/run_stack_check.py load_check
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r scripts/requirements-load.txt
+      - run: python3 -m unittest discover -s scripts -p test_load_stream.py
+      - run: python3 scripts/run_stack_check.py load_check --cows ${{ matrix.cows }}
